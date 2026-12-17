@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Privacy & Safety — Roshi's YouTube MCP</title>
+<link rel="icon" href="assets/logo.png" type="image/png" />
+<link rel="stylesheet" href="style.css" />
+</head>
+<body>
+<header class="nav">
+  <a class="brand" href="index.html"><img src="assets/logo.png" alt="Logo" /> Roshi's YouTube MCP</a>
+  <nav>
+    <a href="index.html">Overview</a>
+    <a href="surfaces.html">Multi-Channel &amp; Uploads</a>
+    <a href="tools.html">MCP Tools &amp; CLI</a>
+    <a class="active" href="security.html">Privacy &amp; Safety</a>
+    <a href="https://github.com/RIAEvangelist/roshi-youtube-mcp">GitHub</a>
+  </nav>
+</header>
+<main>
+  <h1>Privacy, Security &amp; Local-First Guarantees</h1>
+  <div class="card">
+    <h3>1. Local-Only by Default</h3>
+    <p>Roshi's YouTube Studio binds strictly to <code>127.0.0.1</code> behind <code>https://roshi.youtube.local/</code>. Intranet (LAN) access is strictly opt-in with mandatory Bearer authentication and offline QR pairing.</p>
+  </div>
+  <div class="card">
+    <h3>2. Dry-Run Confirmation Gate &amp; CLI Lock</h3>
+    <p>Every upload, playlist edit, comment reply, moderation action, and cadence enqueue defaults to <code>dry_run=True</code>. Lock policy settings anytime from the CLI with <code>roshi-youtube-cli policy lock</code> or enable <code>read-only-on</code>.</p>
+  </div>
+  <div class="card">
+    <h3>3. Encrypted Secrets &amp; Redaction</h3>
+    <p>OAuth2 tokens and client secrets are encrypted locally via Windows DPAPI (or PBKDF2-HMAC-SHA256 on macOS/Linux) under <code>%LOCALAPPDATA%\TWiN\Roshi-MCP\youtube\state\tokens\</code>. Google tokens, API keys, and <code>SAPISID</code>/<code>SID</code> cookies are automatically redacted.</p>
+  </div>
+</main>
+<footer>MIT © <a href="https://github.com/RIAEvangelist">RIAEvangelist (Roshi)</a> · <a href="https://github.com/RIAEvangelist/roshi-youtube-mcp">GitHub Repository</a></footer>
+</body>
+</html>

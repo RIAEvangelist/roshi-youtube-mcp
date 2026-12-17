@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Roshi's YouTube MCP — Local-First Multi-User & Multi-Channel YouTube Studio</title>
+<link rel="icon" href="assets/logo.png" type="image/png" />
+<link rel="stylesheet" href="style.css" />
+</head>
+<body>
+<header class="nav">
+  <a class="brand" href="index.html"><img src="assets/logo.png" alt="Logo" /> Roshi's YouTube MCP</a>
+  <nav>
+    <a class="active" href="index.html">Overview</a>
+    <a href="surfaces.html">Multi-Channel &amp; Uploads</a>
+    <a href="tools.html">MCP Tools &amp; CLI</a>
+    <a href="security.html">Privacy &amp; Safety</a>
+    <a href="https://github.com/RIAEvangelist/roshi-youtube-mcp">GitHub</a>
+  </nav>
+</header>
+<main>
+  <img class="hero-img" src="assets/roshi-youtube-mcp-header.png" alt="Roshi's YouTube MCP Sanctuary" />
+  <div class="notice">
+    <strong>100% Local-First MCP:</strong> Installed and run locally on your own machine, device, or private server — never a cloud SaaS. Works first-class with <strong>Hermes, OpenClaw, Antigravity, Claude Code, Codex, and VS Code</strong>. Available on <a href="https://github.com/RIAEvangelist/roshi-youtube-mcp">GitHub</a> · <a href="https://pypi.org/project/roshi-youtube-mcp/">PyPI</a> · <a href="https://registry.modelcontextprotocol.io/">Official MCP Registry</a> · <a href="https://glama.ai/mcp/servers/@RIAEvangelist/roshi-youtube-mcp">Glama</a>.
+  </div>
+  <div class="grid">
+    <div class="card"><h3>Multi-User &amp; Brand Accounts</h3><p>Connect multiple Google users and switch cleanly across personal and Brand Account channels with per-channel defaults and write guards.</p></div>
+    <div class="card"><h3>Dual Transport Engine</h3><p>Combine Official YouTube Data/Analytics API v3/v2 (DPAPI-encrypted OAuth2) with TWiN's Bridge MV3 live Studio automation.</p></div>
+    <div class="card"><h3>Dry-Run Uploads &amp; oEmbed</h3><p>Resumable uploads, auto &le;2 MB thumbnails, chapter checks, playlist assignment, and HTTP 200 oEmbed verification so nothing stays stuck in Draft.</p></div>
+    <div class="card"><h3>Comments, Analytics &amp; Vault</h3><p>Non-destructive comment chains, moderation, 28-day analytics snapshots, Pacific-day API quota tracking, and SQLite FTS5 search.</p></div>
+  </div>
+  <h2>Quick Install</h2>
+  <pre>git clone https://github.com/RIAEvangelist/roshi-youtube-mcp.git
+cd roshi-youtube-mcp
+pip install -e .
+roshi-youtube-cli doctor</pre>
+</main>
+<footer>MIT © <a href="https://github.com/RIAEvangelist">RIAEvangelist (Roshi)</a> · <a href="https://github.com/RIAEvangelist/roshi-youtube-mcp">GitHub Repository</a></footer>
+</body>
+</html>

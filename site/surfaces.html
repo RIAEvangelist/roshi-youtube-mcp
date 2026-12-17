@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Multi-Channel & Uploads — Roshi's YouTube MCP</title>
+<link rel="icon" href="assets/logo.png" type="image/png" />
+<link rel="stylesheet" href="style.css" />
+</head>
+<body>
+<header class="nav">
+  <a class="brand" href="index.html"><img src="assets/logo.png" alt="Logo" /> Roshi's YouTube MCP</a>
+  <nav>
+    <a href="index.html">Overview</a>
+    <a class="active" href="surfaces.html">Multi-Channel &amp; Uploads</a>
+    <a href="tools.html">MCP Tools &amp; CLI</a>
+    <a href="security.html">Privacy &amp; Safety</a>
+    <a href="https://github.com/RIAEvangelist/roshi-youtube-mcp">GitHub</a>
+  </nav>
+</header>
+<main>
+  <h1>Multi-User, Multi-Channel &amp; Upload Pipeline</h1>
+  <p>Every tool accepts explicit <code>account_id</code> and <code>channel_id</code> (or <code>@handle</code>) parameters so multiple Google users and Brand Accounts stay cleanly separated.</p>
+  <table>
+    <thead><tr><th>Capability</th><th>Official Data/Analytics API</th><th>TWiN's Bridge Studio</th></tr></thead>
+    <tbody>
+      <tr><td>Video &amp; Shorts Upload</td><td>8 MiB resumable upload + thumbnails + playlists</td><td>Live YouTube Studio uploader (0 API quota units)</td></tr>
+      <tr><td>Brand Account Channels</td><td>Per-channel DPAPI-encrypted OAuth2 tokens</td><td>Automatic <code>channel_switcher</code> discovery + direct Studio routing</td></tr>
+      <tr><td>Comments &amp; Moderation</td><td>Sync threads, reply, hold, publish, reject, ban, delete</td><td>Studio comment inbox sync</td></tr>
+      <tr><td>Analytics &amp; Quota</td><td>Analytics API v2 reports + Pacific-day quota ledger</td><td>Studio dashboard overview capture</td></tr>
+      <tr><td>Draft Protection</td><td colspan="2">Public <code>oEmbed 200 OK</code> post-publish verification guarantees videos are live</td></tr>
+    </tbody>
+  </table>
+</main>
+<footer>MIT © <a href="https://github.com/RIAEvangelist">RIAEvangelist (Roshi)</a> · <a href="https://github.com/RIAEvangelist/roshi-youtube-mcp">GitHub Repository</a></footer>
+</body>
+</html>

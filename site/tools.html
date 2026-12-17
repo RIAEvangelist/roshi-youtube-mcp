@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>MCP Tools & CLI — Roshi's YouTube MCP</title>
+<link rel="icon" href="assets/logo.png" type="image/png" />
+<link rel="stylesheet" href="style.css" />
+</head>
+<body>
+<header class="nav">
+  <a class="brand" href="index.html"><img src="assets/logo.png" alt="Logo" /> Roshi's YouTube MCP</a>
+  <nav>
+    <a href="index.html">Overview</a>
+    <a href="surfaces.html">Multi-Channel &amp; Uploads</a>
+    <a class="active" href="tools.html">MCP Tools &amp; CLI</a>
+    <a href="security.html">Privacy &amp; Safety</a>
+    <a href="https://github.com/RIAEvangelist/roshi-youtube-mcp">GitHub</a>
+  </nav>
+</header>
+<main>
+  <h1>MCP Tools &amp; Standalone CLI</h1>
+  <p>Works across Hermes, OpenClaw, Antigravity, Claude Code, Codex, VS Code, and custom scripts via standard MCP (<code>stdio</code> / Streamable HTTP) and <code>roshi-youtube-cli</code>.</p>
+  <table>
+    <thead><tr><th>Tool</th><th>Purpose</th></tr></thead>
+    <tbody>
+      <tr><td><code>youtube_doctor</code></td><td>Diagnostics for TWiN's Bridge, vault, Pacific-day quota, policy &amp; ecosystem</td></tr>
+      <tr><td><code>list_accounts</code> / <code>list_channels</code> / <code>manage_channel_registry</code></td><td>Multi-user &amp; multi-channel Brand Account management</td></tr>
+      <tr><td><code>connect_youtube_browser</code></td><td>Attach to a signed-in Chrome/Edge profile via TWiN's Bridge &amp; discover channels</td></tr>
+      <tr><td><code>configure_youtube_oauth</code> / <code>store_youtube_api_credentials</code></td><td>Encrypted OAuth2 client &amp; per-account token management</td></tr>
+      <tr><td><code>sync_youtube_data</code> / <code>search_youtube_vault</code></td><td>Sync channels, videos, comments, playlists &amp; FTS5 search</td></tr>
+      <tr><td><code>upload_youtube_video</code> / <code>prepare_youtube_thumbnail</code> / <code>verify_youtube_oembed</code></td><td>Dry-run-safe video uploads, &le;2 MB thumbnail prep &amp; oEmbed 200 OK check</td></tr>
+      <tr><td><code>reply_or_post_comment</code> / <code>moderate_comment</code></td><td>Dry-run-safe comment replies, posting &amp; moderation</td></tr>
+      <tr><td><code>get_analytics_and_quota</code> / <code>manage_cadence</code></td><td>Analytics API v2 queries, daily quota ledger &amp; multi-channel series cadences</td></tr>
+      <tr><td><code>import_takeout_archive</code> / <code>export_youtube_archive</code></td><td>Offline Google Takeout importer &amp; SHA-256 export bundles</td></tr>
+      <tr><td><code>manage_hosting</code> / <code>open_dashboard</code></td><td>Local-Only / Intranet (LAN) QR hosting &amp; Studio window at <code>https://roshi.youtube.local/</code></td></tr>
+    </tbody>
+  </table>
+</main>
+<footer>MIT © <a href="https://github.com/RIAEvangelist">RIAEvangelist (Roshi)</a> · <a href="https://github.com/RIAEvangelist/roshi-youtube-mcp">GitHub Repository</a></footer>
+</body>
+</html>

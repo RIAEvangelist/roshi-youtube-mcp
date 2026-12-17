@@ -1,0 +1,26 @@
+{
+  "name": "roshi-youtube-mcp",
+  "displayName": "Roshi's YouTube MCP",
+  "version": "0.1.0",
+  "description": "100% local multi-user & multi-channel YouTube MCP combining Official YouTube Data/Analytics API (DPAPI-encrypted OAuth2) and TWiN's Bridge MV3 — Resumable Video & Shorts Uploads, <=2 MB Thumbnails, Playlists, Captions, Comments & Moderation, Analytics, Daily Quota Ledger, Series Cadences, Takeout Importer, SHA-256 FTS5 vault, and dry-run-safe Studio dashboard.",
+  "author": {
+    "name": "RIAEvangelist (Roshi)",
+    "url": "https://github.com/RIAEvangelist"
+  },
+  "homepage": "https://riaevangelist.github.io/roshi-youtube-mcp/",
+  "repository": "https://github.com/RIAEvangelist/roshi-youtube-mcp",
+  "logo": "assets/logo.png",
+  "daemon": {
+    "port": 8812,
+    "hostname": "roshi.youtube.local",
+    "health_path": "/api/v1/health",
+    "args": ["-m", "youtube_mcp.cli", "hosting", "start"]
+  },
+  "suggestedPrompts": [
+    "Connect my signed-in Google Chrome profile via TWiN's Bridge and discover all YouTube channels & Brand Accounts",
+    "Stage a dry-run preview to upload a video with a <=2 MB thumbnail, chapters, and playlist to my target YouTube channel",
+    "Sync unanswered comments across my YouTube channels and draft replies for review",
+    "Query 28-day YouTube Analytics and check my daily API quota budget",
+    "Open Roshi's YouTube Studio at https://roshi.youtube.local/"
+  ]
+}

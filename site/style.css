@@ -1,0 +1,28 @@
+:root {
+  --bg: #08101c; --panel: #0e192c; --border: rgba(212,168,83,0.28);
+  --gold: #d4a853; --cyan: #38bdf8; --text: #e2e8f0; --muted: #94a3b8;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font-family: 'Segoe UI', system-ui, sans-serif; line-height: 1.65; }
+header.nav {
+  position: sticky; top: 0; z-index: 20; background: rgba(8,16,28,0.95); backdrop-filter: blur(8px);
+  border-bottom: 1px solid var(--border); padding: 12px 24px; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px;
+}
+header.nav .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; color: #fff; text-decoration: none; }
+header.nav .brand img { width: 32px; height: 32px; object-fit: contain; }
+header.nav nav { display: flex; gap: 16px; flex-wrap: wrap; }
+header.nav nav a { color: var(--muted); text-decoration: none; font-size: 14px; font-weight: 600; }
+header.nav nav a:hover, header.nav nav a.active { color: var(--gold); }
+main { max-width: 1020px; margin: 0 auto; padding: 28px 20px 64px; }
+.hero-img { width: 100%; border-radius: 14px; border: 1px solid var(--border); display: block; margin-bottom: 20px; }
+.notice { background: rgba(56,189,248,0.08); border: 1px solid rgba(56,189,248,0.35); border-radius: 12px; padding: 14px 18px; margin: 16px 0; font-size: 14px; }
+.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px; margin: 20px 0; }
+.card { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 16px 18px; }
+.card h3 { margin-top: 0; color: var(--gold); font-size: 16px; }
+a { color: var(--cyan); }
+pre { background: #050b14; border: 1px solid var(--border); border-radius: 10px; padding: 14px; overflow-x: auto; font-size: 13px; }
+code { color: #fde68a; }
+table { width: 100%; border-collapse: collapse; margin: 16px 0; font-size: 14px; }
+th, td { border: 1px solid var(--border); padding: 10px 12px; text-align: left; }
+th { background: rgba(212,168,83,0.12); color: var(--gold); }
+footer { text-align: center; color: var(--muted); font-size: 13px; border-top: 1px solid var(--border); padding: 20px; }

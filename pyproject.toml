@@ -1,0 +1,68 @@
+[build-system]
+requires = ["setuptools>=77.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "roshi-youtube-mcp"
+version = "0.1.0"
+description = "Roshi's YouTube MCP — 100% local multi-user & multi-channel YouTube Studio MCP combining Official YouTube Data/Analytics API v3/v2 (DPAPI-encrypted OAuth2) and TWiN's Bridge MV3: Resumable Video & Shorts Uploads, <=2 MB Thumbnails, Playlists, Captions, Comment Moderation, oEmbed 200 OK Guard, Daily Quota Ledger, Recurring Series Cadences, Offline Takeout Importer, and SHA-256 FTS5 Vault."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.10"
+authors = [
+    { name = "RIAEvangelist (Roshi)", email = "flashevangelist@gmail.com" },
+]
+keywords = [
+    "youtube",
+    "youtube-studio",
+    "youtube-api",
+    "youtube-analytics",
+    "video-upload",
+    "multi-channel",
+    "twin-bridge",
+    "mcp",
+    "mcp-server",
+    "model-context-protocol",
+    "hermes",
+    "antigravity",
+    "claude",
+    "codex",
+]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Intended Audience :: End Users/Desktop",
+    "Operating System :: Microsoft :: Windows",
+    "Operating System :: POSIX :: Linux",
+    "Operating System :: MacOS",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Multimedia :: Video",
+]
+dependencies = [
+    "mcp>=1.6.0",
+    "httpx>=0.27.0",
+    "playwright>=1.48.0",
+    "pillow>=10.0.0",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0.0"]
+
+[project.urls]
+Homepage = "https://riaevangelist.github.io/roshi-youtube-mcp/"
+Documentation = "https://riaevangelist.github.io/roshi-youtube-mcp/"
+Repository = "https://github.com/RIAEvangelist/roshi-youtube-mcp"
+Issues = "https://github.com/RIAEvangelist/roshi-youtube-mcp/issues"
+
+[project.scripts]
+roshi-youtube-server = "youtube_mcp.server:main"
+roshi-youtube-cli = "youtube_mcp.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["youtube_mcp*"]
