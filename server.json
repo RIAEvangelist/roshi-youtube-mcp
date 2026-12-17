@@ -1,7 +1,7 @@
 {
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-07-09/server.schema.json",
   "name": "io.github.RIAEvangelist/roshi-youtube-mcp",
-  "description": "100% local multi-user & multi-channel YouTube Studio MCP combining Official YouTube Data/Analytics API v3/v2 and TWiN's Bridge MV3 — Resumable Video & Shorts Uploads, Thumbnails, Playlists, Comments & Moderation, Analytics, Daily Quota Ledger, Series Cadences, Takeout Importer, and SHA-256 FTS5 vault.",
+  "description": "Local multi-channel YouTube Studio MCP: uploads, comments, analytics, quota ledger & FTS5 vault.",
   "repository": {
     "url": "https://github.com/RIAEvangelist/roshi-youtube-mcp",
     "source": "github"

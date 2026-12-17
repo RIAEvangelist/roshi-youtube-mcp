@@ -14,7 +14,12 @@
     "port": 8812,
     "hostname": "roshi.youtube.local",
     "health_path": "/api/v1/health",
-    "args": ["-m", "youtube_mcp.cli", "hosting", "start"]
+    "args": [
+      "-m",
+      "youtube_mcp.cli",
+      "hosting",
+      "start"
+    ]
   },
   "suggestedPrompts": [
     "Connect my signed-in Google Chrome profile via TWiN's Bridge and discover all YouTube channels & Brand Accounts",

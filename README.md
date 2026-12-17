@@ -34,8 +34,15 @@
   <strong>Available On:</strong>
   <a href="https://github.com/RIAEvangelist/roshi-youtube-mcp">GitHub</a> ·
   <a href="https://pypi.org/project/roshi-youtube-mcp/">PyPI</a> ·
-  <a href="https://registry.modelcontextprotocol.io/">Official MCP Registry</a> ·
+  <a href="https://registry.modelcontextprotocol.io/v0.1/servers?search=io.github.RIAEvangelist/roshi-youtube-mcp">Official MCP Registry</a> ·
   <a href="https://glama.ai/mcp/servers/@RIAEvangelist/roshi-youtube-mcp">Glama Directory</a>
+</p>
+
+
+<p align="center">
+  <a href="https://glama.ai/mcp/servers/@RIAEvangelist/roshi-youtube-mcp">
+    <img width="380" height="200" src="https://glama.ai/mcp/servers/@RIAEvangelist/roshi-youtube-mcp/badge" alt="Roshi's YouTube MCP on Glama" />
+  </a>
 </p>
 
 > **100% Local-First Notice:** `roshi-youtube-mcp` is designed to be **installed and run locally on your own machine, device, or private server** — never a cloud SaaS. All encrypted Google OAuth2 tokens, SQLite FTS5 vaults, cadence schedules, watch rules, and SHA-256 archive bundles stay strictly on hardware you control (`%LOCALAPPDATA%\TWiN\Roshi-MCP\youtube\` on Windows, `~/Library/Application Support/TWiN/Roshi-MCP/youtube/` on macOS, `~/.local/share/TWiN/Roshi-MCP/youtube/` on Linux). Optional Intranet (LAN) Studio access is strictly opt-in with Bearer authentication and offline QR pairing.
