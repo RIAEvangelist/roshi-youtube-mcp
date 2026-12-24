@@ -41,6 +41,18 @@ from .config import (
     get_default_vault_dir,
 )
 from .policy import load_policy
+from .watch_delta import (
+    compute_item_signature,
+    compute_surface_signature,
+    default_delta_snapshot_path,
+    diff_delta_snapshots,
+    load_delta_snapshots,
+    make_auto_star_meta,
+    maybe_register_emissary_cadence,
+    maybe_star_conversation,
+    save_delta_snapshots,
+    should_unstar_for_rule,
+)
 
 
 def _utc_now() -> str:
@@ -2063,16 +2075,54 @@ class YouTubeVault:
         notify_speech: bool = False,
         enabled: bool = True,
         rule_id: str = "",
+        meta: dict[str, Any] | None = None,
+        cadence: bool | dict[str, Any] = False,
+        auto_star: bool = False,
+        conversation_id: str | None = None,
     ) -> dict[str, Any]:
         rid = rule_id.strip() or f"wr-{uuid.uuid4().hex[:10]}"
         now = _utc_now()
+        existing_rules = self.list_watch_rules()
+        existing = next((r for r in existing_rules if r["rule_id"] == rid), None)
+        eff_meta: dict[str, Any] = dict((existing or {}).get("meta") or {})
+        if meta:
+            eff_meta.update(meta)
+        if cadence:
+            eff_meta["cadence"] = maybe_register_emissary_cadence(
+                cadence,
+                channel="youtube",
+                label="YouTube",
+                account=account_id or None,
+                target=channel_id or None,
+                target_flag="--channel-id",
+                rule_name=name,
+            )
+        if auto_star:
+            eff_meta["autoStar"] = make_auto_star_meta(conversation_id)
+        elif existing is not None and isinstance(eff_meta.get("autoStar"), dict):
+            ameta = dict(eff_meta["autoStar"])
+            was_enabled = bool(existing.get("enabled", True))
+            if was_enabled and not enabled:
+                unstar_cid = should_unstar_for_rule(existing_rules, {**existing, "enabled": False})
+                if unstar_cid:
+                    maybe_star_conversation(unstar_cid, starred=False)
+                    ameta["status"] = "unstarred"
+                    ameta["autoStarred"] = False
+                    eff_meta["autoStar"] = ameta
+            elif not was_enabled and enabled and ameta.get("enabled") and ameta.get("conversationId") and ameta.get("status") != "starred":
+                s_res = maybe_star_conversation(str(ameta["conversationId"]), starred=True)
+                if s_res.get("status") == "starred":
+                    ameta["status"] = "starred"
+                    ameta["wasAlreadyStarred"] = bool(s_res.get("was_already_starred", False))
+                    ameta["autoStarred"] = bool(s_res.get("changed", False))
+                    eff_meta["autoStar"] = ameta
         with self._lock, self._connect() as conn:
             conn.execute(
                 """
                 INSERT INTO watch_rules (
                     rule_id, name, surface, channel_id, account_id, keywords_json,
-                    notify_agent_board, notify_speech, enabled, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    notify_agent_board, notify_speech, enabled, meta_json, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(rule_id) DO UPDATE SET
                     name = excluded.name,
                     surface = excluded.surface,
@@ -2082,6 +2132,7 @@ class YouTubeVault:
                     notify_agent_board = excluded.notify_agent_board,
                     notify_speech = excluded.notify_speech,
                     enabled = excluded.enabled,
+                    meta_json = excluded.meta_json,
                     updated_at = excluded.updated_at
                 """,
                 (
@@ -2094,25 +2145,35 @@ class YouTubeVault:
                     1 if notify_agent_board else 0,
                     1 if notify_speech else 0,
                     1 if enabled else 0,
+                    json.dumps(eff_meta, default=str),
                     now,
                 ),
             )
-        return {
+        out: dict[str, Any] = {
             "rule_id": rid,
             "name": name,
             "surface": surface,
             "channel_id": channel_id,
+            "account_id": account_id,
             "keywords": keywords or [],
             "notify_agent_board": notify_agent_board,
             "notify_speech": notify_speech,
             "enabled": enabled,
+            "meta": eff_meta,
         }
+        if "cadence" in eff_meta:
+            out["cadence"] = eff_meta["cadence"]
+        if "autoStar" in eff_meta:
+            out["autoStar"] = eff_meta["autoStar"]
+        return out
 
     def list_watch_rules(self) -> list[dict[str, Any]]:
         with self._lock, self._connect() as conn:
             rows = conn.execute("SELECT * FROM watch_rules ORDER BY updated_at DESC").fetchall()
-        return [
-            {
+        out: list[dict[str, Any]] = []
+        for r in rows:
+            meta = json.loads(r["meta_json"] or "{}")
+            item: dict[str, Any] = {
                 "rule_id": r["rule_id"],
                 "name": r["name"],
                 "surface": r["surface"],
@@ -2123,15 +2184,206 @@ class YouTubeVault:
                 "notify_speech": bool(r["notify_speech"]),
                 "enabled": bool(r["enabled"]),
                 "last_triggered_at": r["last_triggered_at"],
+                "meta": meta,
                 "updated_at": r["updated_at"],
             }
-            for r in rows
-        ]
+            if isinstance(meta, dict):
+                if "cadence" in meta:
+                    item["cadence"] = meta["cadence"]
+                if "autoStar" in meta:
+                    item["autoStar"] = meta["autoStar"]
+            out.append(item)
+        return out
+
+    def toggle_watch_rule(self, rule_id: str, enabled: bool) -> bool:
+        rules_before = self.list_watch_rules()
+        target = next((r for r in rules_before if r["rule_id"] == rule_id), None)
+        with self._lock, self._connect() as conn:
+            cur = conn.execute(
+                "UPDATE watch_rules SET enabled = ?, updated_at = ? WHERE rule_id = ?",
+                (1 if enabled else 0, _utc_now(), rule_id),
+            )
+            updated = cur.rowcount > 0
+        if not updated or target is None:
+            return updated
+        meta = dict(target.get("meta") or {})
+        ameta = dict(meta.get("autoStar") or {}) if isinstance(meta.get("autoStar"), dict) else {}
+        if not enabled:
+            unstar_cid = should_unstar_for_rule(rules_before, {**target, "enabled": False})
+            if unstar_cid:
+                maybe_star_conversation(unstar_cid, starred=False)
+                ameta["status"] = "unstarred"
+                ameta["autoStarred"] = False
+                meta["autoStar"] = ameta
+                with self._lock, self._connect() as conn:
+                    conn.execute(
+                        "UPDATE watch_rules SET meta_json = ?, updated_at = ? WHERE rule_id = ?",
+                        (json.dumps(meta, default=str), _utc_now(), rule_id),
+                    )
+        elif (
+            not bool(target.get("enabled", True))
+            and ameta.get("enabled")
+            and ameta.get("conversationId")
+            and ameta.get("status") != "starred"
+        ):
+            s_res = maybe_star_conversation(str(ameta["conversationId"]), starred=True)
+            if s_res.get("status") == "starred":
+                ameta["status"] = "starred"
+                ameta["wasAlreadyStarred"] = bool(s_res.get("was_already_starred", False))
+                ameta["autoStarred"] = bool(s_res.get("changed", False))
+                meta["autoStar"] = ameta
+                with self._lock, self._connect() as conn:
+                    conn.execute(
+                        "UPDATE watch_rules SET meta_json = ?, updated_at = ? WHERE rule_id = ?",
+                        (json.dumps(meta, default=str), _utc_now(), rule_id),
+                    )
+        return updated
 
     def delete_watch_rule(self, rule_id: str) -> bool:
+        rules_before = self.list_watch_rules()
+        removed = next((r for r in rules_before if r["rule_id"] == rule_id), None)
         with self._lock, self._connect() as conn:
             cur = conn.execute("DELETE FROM watch_rules WHERE rule_id = ?", (rule_id,))
-        return cur.rowcount > 0
+            deleted = cur.rowcount > 0
+        if deleted and removed is not None:
+            remaining = [r for r in rules_before if r["rule_id"] != rule_id]
+            unstar_cid = should_unstar_for_rule(remaining, removed)
+            if unstar_cid:
+                maybe_star_conversation(unstar_cid, starred=False)
+        return deleted
+
+    def delta_probe_vault(
+        self,
+        *,
+        account_id: str | None = None,
+        channel_id: str | None = None,
+        surface: str | None = None,
+        limit: int = 50,
+        save_snapshot: bool = True,
+        force: bool = False,
+    ) -> dict[str, Any]:
+        """Cheap read-only SHA-256 delta probe across vaulted YouTube comments, videos, and channels."""
+        import time
+
+        t0 = time.monotonic()
+        pol = load_policy(self.config_dir)
+        surf = surface.strip().lower() if surface and surface.strip().lower() != "all" else None
+        acct = account_id.strip() if account_id and account_id.strip() else None
+        chid = channel_id.strip() if channel_id and channel_id.strip() else None
+        cap = max(1, min(int(limit), 200))
+        scope = "_".join(x for x in (acct or "all", chid or "all", surf or "all") if x)
+        snap_path = default_delta_snapshot_path(self.config_dir, scope)
+        previous = {} if force else load_delta_snapshots(snap_path)
+
+        current: dict[str, dict[str, Any]] = {}
+        surface_groups: dict[str, list[dict[str, Any]]] = {"comments": [], "videos": [], "channels": []}
+        errors: list[dict[str, Any]] = []
+
+        if surf in (None, "comments"):
+            try:
+                for cm in self.list_comments(channel_id=chid, limit=cap):
+                    if acct and str(cm.get("account_id") or "") != acct:
+                        continue
+                    key = f"comment:{cm['comment_id']}"
+                    sig = compute_item_signature(
+                        cm,
+                        ("comment_id", "video_id", "channel_id", "author_name", "body", "moderation_status", "like_count"),
+                    )
+                    entry = {
+                        "id": key,
+                        "surface": "comments",
+                        "hash": sig,
+                        "label": str(cm.get("video_id") or cm.get("comment_id") or ""),
+                        "sender": str(cm.get("author_name") or ""),
+                        "preview": pol.redact_text(str(cm.get("body") or ""))[:220],
+                        "timestamp": str(cm.get("published_at") or cm.get("updated_at") or ""),
+                    }
+                    current[key] = entry
+                    surface_groups["comments"].append(entry)
+            except Exception as exc:
+                errors.append({"surface": "comments", "error": str(exc)})
+
+        if surf in (None, "videos"):
+            try:
+                for v in self.list_videos(channel_id=chid, account_id=acct, limit=cap):
+                    key = f"video:{v['video_id']}"
+                    sig = compute_item_signature(
+                        v,
+                        ("video_id", "channel_id", "title", "privacy_status", "view_count", "like_count", "comment_count"),
+                    )
+                    entry = {
+                        "id": key,
+                        "surface": "videos",
+                        "hash": sig,
+                        "label": pol.redact_text(str(v.get("title") or v.get("video_id") or "")),
+                        "sender": str(v.get("channel_id") or ""),
+                        "preview": pol.redact_text(str(v.get("title") or v.get("description") or ""))[:220],
+                        "timestamp": str(v.get("published_at") or v.get("updated_at") or ""),
+                    }
+                    current[key] = entry
+                    surface_groups["videos"].append(entry)
+            except Exception as exc:
+                errors.append({"surface": "videos", "error": str(exc)})
+
+        if surf in (None, "channels"):
+            try:
+                for ch in self.list_channels(account_id=acct):
+                    if chid and ch.get("channel_id") != chid:
+                        continue
+                    key = f"channel:{ch['channel_id']}"
+                    sig = compute_item_signature(
+                        ch,
+                        ("channel_id", "title", "handle", "subscriber_count", "video_count", "view_count"),
+                    )
+                    entry = {
+                        "id": key,
+                        "surface": "channels",
+                        "hash": sig,
+                        "label": str(ch.get("title") or ch.get("channel_id") or ""),
+                        "sender": str(ch.get("handle") or ""),
+                        "preview": pol.redact_text(str(ch.get("description") or ch.get("title") or ""))[:220],
+                        "timestamp": str(ch.get("updated_at") or ""),
+                    }
+                    current[key] = entry
+                    surface_groups["channels"].append(entry)
+            except Exception as exc:
+                errors.append({"surface": "channels", "error": str(exc)})
+
+        diff = diff_delta_snapshots(previous, current)
+        surface_sigs = {
+            name: compute_surface_signature(items, id_key="id")
+            for name, items in surface_groups.items()
+        }
+        unseen_ids = list(diff["changed_items"][:50])
+        unseen_incoming = [
+            {
+                "id": k,
+                "surface": current[k]["surface"],
+                "label": current[k]["label"],
+                "sender": current[k]["sender"],
+                "preview": current[k]["preview"],
+                "timestamp": current[k]["timestamp"],
+            }
+            for k in unseen_ids
+            if k in current
+        ]
+        if save_snapshot:
+            save_delta_snapshots(snap_path, current)
+        return {
+            "status": "partial" if errors and current else ("error" if errors and not current else "ok"),
+            "checked_at": _utc_now(),
+            "elapsed_seconds": round(time.monotonic() - t0, 3),
+            "checked_items": diff["checked_items"],
+            "skipped_items": diff["skipped_items"],
+            "changed_items": diff["changed_items"],
+            "removed_items": diff["removed_items"],
+            "surface_signatures": surface_sigs,
+            "unseen_incoming": unseen_incoming,
+            "unseen_ids": unseen_ids,
+            "any_changed": diff["any_changed"],
+            "new_activity": diff["new_activity"],
+            "errors": errors,
+        }
 
     # ── Full-Text Search, Stats & SHA-256 Verified Export ───────────────────
 

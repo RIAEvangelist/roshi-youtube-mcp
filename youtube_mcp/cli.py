@@ -91,6 +91,14 @@ def build_parser() -> argparse.ArgumentParser:
     p_exp.add_argument("--channel-id", default=None)
     p_exp.add_argument("--label", default="youtube-archive")
 
+    p_watch = sub.add_parser("watch", help="List watch rules or run a cheap read-only SHA-256 delta probe")
+    p_watch.add_argument("action", choices=["list", "probe"], default="list", nargs="?")
+    p_watch.add_argument("--account-id", default="")
+    p_watch.add_argument("--channel-id", default="")
+    p_watch.add_argument("--surface", default="")
+    p_watch.add_argument("--limit", type=int, default=50)
+    p_watch.add_argument("--force", action="store_true")
+
     p_pol = sub.add_parser("policy", help="Inspect or lock/unlock the local YouTube privacy policy")
     p_pol.add_argument("action", choices=["show", "lock", "unlock", "read-only-on", "read-only-off"])
 
@@ -219,6 +227,19 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.cmd == "export":
         return _out(vault.export_archive_bundle(channel_id=args.channel_id, label=args.label))
+
+    if args.cmd == "watch":
+        if args.action == "probe":
+            return _out(
+                vault.delta_probe_vault(
+                    account_id=args.account_id or None,
+                    channel_id=args.channel_id or None,
+                    surface=args.surface or None,
+                    limit=args.limit,
+                    force=bool(args.force),
+                )
+            )
+        return _out({"rules": vault.list_watch_rules()})
 
     if args.cmd == "policy":
         pol = load_policy()

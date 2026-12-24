@@ -674,11 +674,18 @@ def manage_watch_rules(
     name: str = "",
     surface: str = "comments",
     channel_id: str = "",
+    account_id: str = "",
     keywords: list[str] | None = None,
     notify_agent_board: bool = True,
     notify_speech: bool = False,
+    enabled: bool = True,
+    cadence: bool | dict[str, Any] = False,
+    auto_star: bool = False,
+    conversation_id: str = "",
+    limit: int = 50,
+    force: bool = False,
 ) -> str:
-    """Manage local watch rules for new YouTube comments or channel events (`list` | `upsert` | `delete`)."""
+    """Manage local watch rules for new YouTube comments or channel events (`list` | `upsert` | `toggle` | `delete` | `delta_probe`)."""
     act = str(action or "list").strip().lower()
     if act == "upsert":
         return _json(
@@ -689,14 +696,31 @@ def manage_watch_rules(
                     name=name or "YouTube Comment Watch",
                     surface=surface,
                     channel_id=channel_id,
+                    account_id=account_id,
                     keywords=keywords,
                     notify_agent_board=notify_agent_board,
                     notify_speech=notify_speech,
+                    enabled=enabled,
+                    cadence=cadence,
+                    auto_star=auto_star,
+                    conversation_id=conversation_id or None,
                 ),
             }
         )
+    if act == "toggle" and rule_id:
+        return _json({"updated": _VAULT.toggle_watch_rule(rule_id, enabled), "rule_id": rule_id})
     if act == "delete":
         return _json({"deleted": _VAULT.delete_watch_rule(rule_id), "rule_id": rule_id})
+    if act == "delta_probe":
+        return _json(
+            _VAULT.delta_probe_vault(
+                account_id=account_id or None,
+                channel_id=channel_id or None,
+                surface=surface if surface and surface != "all" else None,
+                limit=limit,
+                force=force,
+            )
+        )
     return _json({"rules": _VAULT.list_watch_rules()})
 
 
