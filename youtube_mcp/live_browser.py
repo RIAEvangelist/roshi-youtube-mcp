@@ -21,8 +21,23 @@ from typing import Any
 
 from . import SERVICE_ID, SERVICE_NAME, SUPPORTED_SURFACES, SURFACE_META
 from .browser_profiles import list_all_browser_profiles_summary as _raw_browser_diagnostics
-from .media import extract_video_id, parse_chapters, prepare_thumbnail, validate_video_package, verify_video_oembed
+from .media import (
+    MAX_DESCRIPTION_CHARS,
+    MAX_TITLE_CHARS,
+    extract_video_id,
+    parse_chapters,
+    prepare_thumbnail,
+    validate_video_package,
+    verify_video_oembed,
+)
 from .policy import load_policy
+from .subtitles import (
+    LANGUAGE_META,
+    build_localized_description,
+    cues_to_plain_text,
+    normalize_language_code,
+    parse_subtitles,
+)
 from .twin_bridge_client import (
     TwinBridgeClient,
     ensure_twin_bridge_session,
@@ -583,5 +598,328 @@ class YouTubeBrowserController:
             if tab is not None:
                 try:
                     tab.clear_indicator()
+                except Exception:
+                    pass
+
+    def upload_captions_studio(
+        self,
+        *,
+        video_id: str,
+        language: str,
+        caption_path: str = "",
+        caption_content: str = "",
+        name: str = "",
+        channel_id: str = "",
+        account_id: str = "",
+        browser_id: str | None = None,
+        profile_directory: str | None = None,
+        account_hint: str | None = None,
+        dry_run: bool = True,
+        confirm: bool = False,
+    ) -> dict[str, Any]:
+        """Dry-run-gated YouTube Studio `.srt`/`.vtt` subtitle upload via TWiN's Bridge MV3."""
+        pol = load_policy(self.config_dir)
+        vid = extract_video_id(video_id)
+        ch = self.vault.resolve_channel(channel_id=channel_id or None, account_id=account_id or None, for_write=not dry_run)
+        cid = ch["channel_id"] if ch else channel_id
+        acc_id = account_id or (ch["account_id"] if ch else "")
+        pol.assert_mutation_allowed(
+            "upload_captions_studio",
+            surface="captions",
+            dry_run=dry_run,
+            confirm=confirm,
+            account_id=acc_id,
+            channel_id=cid,
+            video_id=vid,
+        )
+        lang = normalize_language_code(language)
+        if not vid or not lang:
+            raise ValueError("video_id and language are required")
+
+        fmt = "srt"
+        raw_text = str(caption_content or "")
+        resolved_path = ""
+        if caption_path:
+            cpath = Path(caption_path).expanduser().resolve()
+            if not cpath.is_file():
+                raise FileNotFoundError(f"Caption file not found: {cpath}")
+            resolved_path = str(cpath)
+            raw_text = cpath.read_text(encoding="utf-8-sig")
+            if cpath.suffix.lower() == ".vtt":
+                fmt = "vtt"
+        elif raw_text.lstrip().upper().startswith("WEBVTT"):
+            fmt = "vtt"
+
+        cues = parse_subtitles(raw_text, fmt=fmt)
+        if not cues:
+            return {"status": "validation_failed", "dry_run": dry_run, "errors": ["Caption file/content parsed 0 valid cues."]}
+
+        lang_meta = LANGUAGE_META.get(lang, {})
+        lang_label = str(name or lang_meta.get("name") or lang)
+        translations_url = f"https://studio.youtube.com/video/{vid}/translations"
+
+        if dry_run:
+            return {
+                "status": "dry_run_preview",
+                "transport": "twin_bridge_studio",
+                "account_id": acc_id,
+                "channel_id": cid,
+                "video_id": vid,
+                "studio_translations_url": translations_url,
+                "language": lang,
+                "language_label": lang_label,
+                "format": fmt,
+                "cue_count": len(cues),
+                "caption_path": resolved_path,
+                "next_step": "Pass dry_run=False, confirm=True to upload subtitle file in YouTube Studio.",
+            }
+
+        temp_file: Path | None = None
+        upload_path = resolved_path
+        if not upload_path:
+            import tempfile
+
+            temp_dir = Path(tempfile.mkdtemp(prefix="roshi_yt_cap_"))
+            temp_file = temp_dir / f"{vid}_{lang}.{fmt}"
+            temp_file.write_text(raw_text, encoding="utf-8")
+            upload_path = str(temp_file)
+
+        acc = self.vault.get_account(acc_id) if acc_id else None
+        pdir = profile_directory or (acc.get("profile_directory") if acc else None)
+        bid = browser_id or (acc.get("browser") if acc else None)
+        hint = account_hint or (acc.get("email") if acc else None)
+        client, _session = self._acquire_client(
+            translations_url,
+            browser_id=bid,
+            profile_directory=pdir,
+            account_hint=hint,
+        )
+        tab = None
+        try:
+            tab = client.new_tab(translations_url, active=True)
+            tab.show_indicator(f"{SERVICE_NAME} — Uploading {lang} captions in YouTube Studio")
+            time.sleep(3.0)
+            # Ensure target language row exists or open Add Language picker
+            tab.evaluate(
+                """(langLabel) => {
+                  const rows = Array.from(document.querySelectorAll('ytcp-video-translation-row, tr'));
+                  const hit = rows.find(r => (r.innerText || '').toLowerCase().includes(langLabel.toLowerCase()));
+                  if (!hit) {
+                    const addBtn = document.querySelector('#add-translations-button, ytcp-button[id*="add-language"]');
+                    if (addBtn) addBtn.click();
+                  }
+                }""",
+                lang_label,
+            )
+            time.sleep(1.0)
+            tab.evaluate(
+                """(langLabel) => {
+                  const items = Array.from(document.querySelectorAll('tp-yt-paper-item, ytcp-text-menu yt-formatted-string'));
+                  const opt = items.find(el => (el.innerText || '').trim().toLowerCase().startsWith(langLabel.toLowerCase()));
+                  if (opt) opt.click();
+                }""",
+                lang_label,
+            )
+            time.sleep(1.0)
+            # Open subtitle editor / Upload file option ("With timing")
+            tab.evaluate(
+                """(langLabel) => {
+                  const rows = Array.from(document.querySelectorAll('ytcp-video-translation-row, tr'));
+                  const row = rows.find(r => (r.innerText || '').toLowerCase().includes(langLabel.toLowerCase()));
+                  if (row) {
+                    const subBtn = row.querySelector('a[id*="captions"], button[aria-label*="subtitle" i], button[aria-label*="caption" i], ytcp-icon-button');
+                    if (subBtn) subBtn.click();
+                  }
+                }""",
+                lang_label,
+            )
+            time.sleep(1.2)
+            tab.evaluate(
+                """() => {
+                  const btns = Array.from(document.querySelectorAll('ytcp-button, button, [role="button"]'));
+                  const up = btns.find(b => /upload file/i.test(b.innerText || ''));
+                  if (up) up.click();
+                }"""
+            )
+            time.sleep(0.8)
+            tab.set_input_files('ytcp-uploads-dialog input[type="file"], input[type="file"]', upload_path)
+            time.sleep(2.5)
+            tab.evaluate(
+                """() => {
+                  const pub = document.querySelector('#publish-button, ytcp-button[id*="publish"]');
+                  if (pub && !pub.disabled) pub.click();
+                }"""
+            )
+            time.sleep(2.0)
+
+            cap_id = f"ytb_cap_{vid}_{lang}"
+            vaulted = self.vault.upsert_caption(
+                caption_id=cap_id,
+                video_id=vid,
+                channel_id=cid,
+                language=lang,
+                name=lang_label,
+                fmt=fmt,
+                content=raw_text,
+                transcript_text=cues_to_plain_text(cues),
+                meta={"source": "twin_bridge_studio_captions"},
+            )
+            return {
+                "status": "uploaded_studio",
+                "transport": "twin_bridge_studio",
+                "video_id": vid,
+                "language": lang,
+                "caption": vaulted,
+            }
+        finally:
+            if tab is not None:
+                try:
+                    tab.clear_indicator()
+                    tab.close()
+                except Exception:
+                    pass
+            if temp_file is not None:
+                try:
+                    temp_file.unlink(missing_ok=True)
+                    temp_file.parent.rmdir()
+                except Exception:
+                    pass
+
+    def update_localizations_studio(
+        self,
+        *,
+        video_id: str,
+        localizations: dict[str, dict[str, Any]],
+        channel_id: str = "",
+        account_id: str = "",
+        browser_id: str | None = None,
+        profile_directory: str | None = None,
+        account_hint: str | None = None,
+        dry_run: bool = True,
+        confirm: bool = False,
+    ) -> dict[str, Any]:
+        """Dry-run-gated YouTube Studio localized title & description editor via TWiN's Bridge MV3."""
+        pol = load_policy(self.config_dir)
+        vid = extract_video_id(video_id)
+        ch = self.vault.resolve_channel(channel_id=channel_id or None, account_id=account_id or None, for_write=not dry_run)
+        cid = ch["channel_id"] if ch else channel_id
+        acc_id = account_id or (ch["account_id"] if ch else "")
+        pol.assert_mutation_allowed(
+            "update_localizations_studio",
+            surface="videos",
+            dry_run=dry_run,
+            confirm=confirm,
+            account_id=acc_id,
+            channel_id=cid,
+            video_id=vid,
+        )
+        if not vid:
+            raise ValueError("video_id is required")
+
+        norm_locs: dict[str, dict[str, str]] = {}
+        errors: list[str] = []
+        for raw_lang, entry in (localizations or {}).items():
+            if not isinstance(entry, dict):
+                continue
+            lang = normalize_language_code(raw_lang)
+            if not lang:
+                continue
+            title = str(entry.get("title") or "").strip()
+            chapters = entry.get("chapters") if isinstance(entry.get("chapters"), list) else None
+            desc = build_localized_description(
+                str(entry.get("description") or ""),
+                chapters=chapters,
+                chapters_heading=str(entry.get("chapters_heading") or "Chapters:"),
+            )
+            if not title or len(title) > MAX_TITLE_CHARS:
+                errors.append(f"[{lang}] Title must be 1..{MAX_TITLE_CHARS} chars.")
+            if len(desc) > MAX_DESCRIPTION_CHARS:
+                errors.append(f"[{lang}] Description exceeds {MAX_DESCRIPTION_CHARS} chars.")
+            norm_locs[lang] = {"title": title, "description": desc}
+        if not norm_locs:
+            errors.append("Provide at least one localization entry.")
+        if errors:
+            return {"status": "validation_failed", "dry_run": dry_run, "errors": errors}
+
+        translations_url = f"https://studio.youtube.com/video/{vid}/translations"
+        if dry_run:
+            return {
+                "status": "dry_run_preview",
+                "transport": "twin_bridge_studio",
+                "account_id": acc_id,
+                "channel_id": cid,
+                "video_id": vid,
+                "studio_translations_url": translations_url,
+                "languages": list(norm_locs.keys()),
+                "localizations": norm_locs,
+                "next_step": "Pass dry_run=False, confirm=True to apply localized titles & descriptions in YouTube Studio.",
+            }
+
+        acc = self.vault.get_account(acc_id) if acc_id else None
+        pdir = profile_directory or (acc.get("profile_directory") if acc else None)
+        bid = browser_id or (acc.get("browser") if acc else None)
+        hint = account_hint or (acc.get("email") if acc else None)
+        client, _session = self._acquire_client(
+            translations_url,
+            browser_id=bid,
+            profile_directory=pdir,
+            account_hint=hint,
+        )
+        tab = None
+        try:
+            tab = client.new_tab(translations_url, active=True)
+            tab.show_indicator(f"{SERVICE_NAME} — Updating {len(norm_locs)} localizations in Studio")
+            time.sleep(3.0)
+            for lang, loc_data in norm_locs.items():
+                lang_label = str((LANGUAGE_META.get(lang) or {}).get("name") or lang)
+                tab.evaluate(
+                    """([langLabel, titleText, descText]) => {
+                      const rows = Array.from(document.querySelectorAll('ytcp-video-translation-row, tr'));
+                      let row = rows.find(r => (r.innerText || '').toLowerCase().includes(langLabel.toLowerCase()));
+                      if (!row) {
+                        const addBtn = document.querySelector('#add-translations-button, ytcp-button[id*="add-language"]');
+                        if (addBtn) addBtn.click();
+                        const opts = Array.from(document.querySelectorAll('tp-yt-paper-item, ytcp-text-menu yt-formatted-string'));
+                        const opt = opts.find(el => (el.innerText || '').trim().toLowerCase().startsWith(langLabel.toLowerCase()));
+                        if (opt) opt.click();
+                      }
+                      const editBtn = row ? row.querySelector('button[aria-label*="title" i], a[id*="metadata"], ytcp-icon-button') : null;
+                      if (editBtn) editBtn.click();
+                      const titleBox = document.querySelector('#translated-title textarea, #title-textarea textarea, ytcp-video-translation-editor input, ytcp-video-translation-editor textarea');
+                      if (titleBox) {
+                        titleBox.value = titleText;
+                        titleBox.dispatchEvent(new Event('input', { bubbles: true }));
+                      }
+                      const descBox = document.querySelector('#translated-description textarea, #description-textarea textarea');
+                      if (descBox) {
+                        descBox.value = descText;
+                        descBox.dispatchEvent(new Event('input', { bubbles: true }));
+                      }
+                      const pub = document.querySelector('#publish-button, ytcp-button[id*="publish"]');
+                      if (pub && !pub.disabled) pub.click();
+                    }""",
+                    [lang_label, loc_data["title"], loc_data["description"]],
+                )
+                time.sleep(1.2)
+            vaulted = self.vault.upsert_localizations(
+                resource_type="video",
+                resource_id=vid,
+                localizations=norm_locs,
+                channel_id=cid,
+                account_id=acc_id,
+                meta={"source": "twin_bridge_studio_localizations"},
+            )
+            return {
+                "status": "updated_studio",
+                "transport": "twin_bridge_studio",
+                "video_id": vid,
+                "languages": list(norm_locs.keys()),
+                "vaulted": vaulted,
+            }
+        finally:
+            if tab is not None:
+                try:
+                    tab.clear_indicator()
+                    tab.close()
                 except Exception:
                     pass

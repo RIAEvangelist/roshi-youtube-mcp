@@ -114,6 +114,7 @@ YOUTUBE_API_QUOTA_COSTS: dict[str, int] = {
     "comments.delete": 50,
     "captions.list": 50,
     "captions.insert": 400,
+    "captions.update": 450,
     "captions.download": 200,
     "subscriptions.list": 1,
     "search.list": 100,

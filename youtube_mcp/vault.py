@@ -222,10 +222,28 @@ class YouTubeVault:
                     language TEXT DEFAULT 'en',
                     name TEXT DEFAULT '',
                     track_kind TEXT DEFAULT 'standard',
+                    is_draft INTEGER DEFAULT 0,
+                    format TEXT DEFAULT 'srt',
+                    content TEXT DEFAULT '',
                     transcript_text TEXT DEFAULT '',
                     sha256 TEXT NOT NULL,
                     meta_json TEXT DEFAULT '{}',
                     updated_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS localizations (
+                    resource_type TEXT NOT NULL,
+                    resource_id TEXT NOT NULL,
+                    language TEXT NOT NULL,
+                    channel_id TEXT DEFAULT '',
+                    account_id TEXT DEFAULT '',
+                    title TEXT DEFAULT '',
+                    description TEXT DEFAULT '',
+                    chapters_json TEXT DEFAULT '[]',
+                    sha256 TEXT NOT NULL,
+                    meta_json TEXT DEFAULT '{}',
+                    updated_at TEXT NOT NULL,
+                    PRIMARY KEY (resource_type, resource_id, language)
                 );
 
                 CREATE TABLE IF NOT EXISTS subscriptions (
@@ -391,6 +409,19 @@ class YouTubeVault:
                 );
                 """
             )
+            self._ensure_column(conn, "videos", "localizations_json", "TEXT DEFAULT '{}'")
+            self._ensure_column(conn, "videos", "default_language", "TEXT DEFAULT ''")
+            self._ensure_column(conn, "videos", "default_audio_language", "TEXT DEFAULT ''")
+            self._ensure_column(conn, "playlists", "localizations_json", "TEXT DEFAULT '{}'")
+            self._ensure_column(conn, "playlists", "default_language", "TEXT DEFAULT ''")
+            self._ensure_column(conn, "captions", "is_draft", "INTEGER DEFAULT 0")
+            self._ensure_column(conn, "captions", "format", "TEXT DEFAULT 'srt'")
+            self._ensure_column(conn, "captions", "content", "TEXT DEFAULT ''")
+
+    def _ensure_column(self, conn: sqlite3.Connection, table: str, col: str, ddl: str) -> None:
+        existing = {r["name"] for r in conn.execute(f"PRAGMA table_info({table})").fetchall()}
+        if col not in existing:
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {ddl}")
 
     def _upsert_fts(
         self,
@@ -1355,28 +1386,59 @@ class YouTubeVault:
         language: str = "en",
         name: str = "",
         track_kind: str = "standard",
+        is_draft: bool = False,
+        fmt: str = "srt",
+        content: str = "",
         transcript_text: str = "",
         meta: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
+        from .subtitles import cues_to_plain_text, parse_subtitles
+
         now = _utc_now()
-        sha = _sha256_text(f"{caption_id}|{video_id}|{language}|{transcript_text}")
+        clean_content = str(content or "")
+        clean_transcript = str(transcript_text or "").strip()
+        if clean_content and not clean_transcript:
+            cues = parse_subtitles(clean_content, fmt=fmt or "auto")
+            clean_transcript = cues_to_plain_text(cues)
+        sha = _sha256_text(f"{caption_id}|{video_id}|{language}|{clean_content or clean_transcript}")
         with self._lock, self._connect() as conn:
             conn.execute(
                 """
-                INSERT INTO captions (caption_id, video_id, channel_id, language, name, track_kind, transcript_text, sha256, meta_json, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO captions (
+                    caption_id, video_id, channel_id, language, name, track_kind,
+                    is_draft, format, content, transcript_text, sha256, meta_json, updated_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(caption_id) DO UPDATE SET
+                    channel_id = COALESCE(NULLIF(excluded.channel_id, ''), captions.channel_id),
                     language = excluded.language,
                     name = excluded.name,
                     track_kind = excluded.track_kind,
+                    is_draft = excluded.is_draft,
+                    format = COALESCE(NULLIF(excluded.format, ''), captions.format),
+                    content = COALESCE(NULLIF(excluded.content, ''), captions.content),
                     transcript_text = COALESCE(NULLIF(excluded.transcript_text, ''), captions.transcript_text),
                     sha256 = excluded.sha256,
                     meta_json = excluded.meta_json,
                     updated_at = excluded.updated_at
                 """,
-                (caption_id, video_id, channel_id, language, name, track_kind, transcript_text, sha, json.dumps(meta or {}), now),
+                (
+                    caption_id,
+                    video_id,
+                    channel_id,
+                    language,
+                    name,
+                    track_kind,
+                    1 if is_draft else 0,
+                    fmt or "srt",
+                    clean_content,
+                    clean_transcript,
+                    sha,
+                    json.dumps(meta or {}),
+                    now,
+                ),
             )
-            if transcript_text:
+            if clean_transcript:
                 self._upsert_fts(
                     conn,
                     item_id=caption_id,
@@ -1384,17 +1446,238 @@ class YouTubeVault:
                     channel_id=channel_id,
                     author=language,
                     title=f"Transcript ({language}) for {video_id}",
-                    body=transcript_text,
+                    body=clean_transcript,
+                )
+            row = conn.execute("SELECT * FROM captions WHERE caption_id = ?", (caption_id,)).fetchone()
+        return {
+            "caption_id": row["caption_id"],
+            "video_id": row["video_id"],
+            "channel_id": row["channel_id"],
+            "language": row["language"],
+            "name": row["name"],
+            "track_kind": row["track_kind"],
+            "is_draft": bool(row["is_draft"]),
+            "format": row["format"],
+            "has_content": bool(row["content"]),
+            "transcript_text": row["transcript_text"],
+            "sha256": row["sha256"],
+            "meta": json.loads(row["meta_json"] or "{}"),
+            "updated_at": row["updated_at"],
+        }
+
+    def list_captions(
+        self,
+        *,
+        video_id: str | None = None,
+        language: str | None = None,
+        channel_id: str | None = None,
+        include_content: bool = False,
+        limit: int = 100,
+    ) -> list[dict[str, Any]]:
+        pol = load_policy(self.config_dir)
+        clauses: list[str] = []
+        params: list[Any] = []
+        if video_id:
+            clauses.append("video_id = ?")
+            params.append(video_id)
+        if language:
+            clauses.append("lower(language) = ?")
+            params.append(language.strip().lower())
+        if channel_id:
+            clauses.append("channel_id = ?")
+            params.append(channel_id)
+        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        params.append(max(1, min(500, int(limit))))
+        with self._lock, self._connect() as conn:
+            rows = conn.execute(
+                f"SELECT * FROM captions {where} ORDER BY language ASC, updated_at DESC LIMIT ?",
+                params,
+            ).fetchall()
+        out: list[dict[str, Any]] = []
+        for r in rows:
+            if pol.is_ignored(channel_id=r["channel_id"], video_id=r["video_id"], text=r["transcript_text"]):
+                continue
+            item: dict[str, Any] = {
+                "caption_id": r["caption_id"],
+                "video_id": r["video_id"],
+                "channel_id": r["channel_id"],
+                "language": r["language"],
+                "name": r["name"],
+                "track_kind": r["track_kind"],
+                "is_draft": bool(r["is_draft"]),
+                "format": r["format"],
+                "has_content": bool(r["content"]),
+                "transcript_text": pol.redact_text(r["transcript_text"]),
+                "sha256": r["sha256"],
+                "meta": json.loads(r["meta_json"] or "{}"),
+                "updated_at": r["updated_at"],
+            }
+            if include_content:
+                item["content"] = pol.redact_text(r["content"])
+            out.append(item)
+        return out
+
+    def upsert_localizations(
+        self,
+        *,
+        resource_type: str,
+        resource_id: str,
+        localizations: dict[str, dict[str, Any]],
+        default_language: str = "",
+        default_audio_language: str = "",
+        channel_id: str = "",
+        account_id: str = "",
+        meta: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        from .media import parse_chapters
+
+        rtype = str(resource_type or "video").strip().lower()
+        if rtype not in ("video", "playlist"):
+            raise ValueError(f"Unsupported resource_type {resource_type!r}; use 'video' or 'playlist'.")
+        rid = str(resource_id or "").strip()
+        if not rid:
+            raise ValueError("resource_id is required")
+        now = _utc_now()
+        saved_locales: dict[str, dict[str, Any]] = {}
+        with self._lock, self._connect() as conn:
+            for lang, entry in (localizations or {}).items():
+                if not isinstance(entry, dict):
+                    continue
+                lcode = str(lang or "").strip()
+                if not lcode:
+                    continue
+                title = str(entry.get("title") or "").strip()
+                desc = str(entry.get("description") or "").strip()
+                chapters = entry.get("chapters") if isinstance(entry.get("chapters"), list) else parse_chapters(desc)
+                sha = _sha256_text(f"{rtype}|{rid}|{lcode}|{title}|{desc}")
+                conn.execute(
+                    """
+                    INSERT INTO localizations (
+                        resource_type, resource_id, language, channel_id, account_id,
+                        title, description, chapters_json, sha256, meta_json, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(resource_type, resource_id, language) DO UPDATE SET
+                        channel_id = COALESCE(NULLIF(excluded.channel_id, ''), localizations.channel_id),
+                        account_id = COALESCE(NULLIF(excluded.account_id, ''), localizations.account_id),
+                        title = excluded.title,
+                        description = excluded.description,
+                        chapters_json = excluded.chapters_json,
+                        sha256 = excluded.sha256,
+                        meta_json = excluded.meta_json,
+                        updated_at = excluded.updated_at
+                    """,
+                    (
+                        rtype,
+                        rid,
+                        lcode,
+                        channel_id,
+                        account_id,
+                        title,
+                        desc,
+                        json.dumps(chapters, default=str),
+                        sha,
+                        json.dumps(meta or {}, default=str),
+                        now,
+                    ),
+                )
+                self._upsert_fts(
+                    conn,
+                    item_id=f"{rtype}:{rid}:{lcode}",
+                    item_type="localization",
+                    channel_id=channel_id,
+                    author=lcode,
+                    title=title or f"{rtype} {rid} ({lcode})",
+                    body=desc,
+                )
+                saved_locales[lcode] = {"title": title, "description": desc, "chapters": chapters, "sha256": sha}
+
+            # Merge into parent video/playlist record if present
+            all_rows = conn.execute(
+                "SELECT language, title, description FROM localizations WHERE resource_type = ? AND resource_id = ?",
+                (rtype, rid),
+            ).fetchall()
+            merged_map = {r["language"]: {"title": r["title"], "description": r["description"]} for r in all_rows}
+            if rtype == "video":
+                conn.execute(
+                    """
+                    UPDATE videos
+                    SET localizations_json = ?,
+                        default_language = COALESCE(NULLIF(?, ''), default_language),
+                        default_audio_language = COALESCE(NULLIF(?, ''), default_audio_language),
+                        updated_at = ?
+                    WHERE video_id = ?
+                    """,
+                    (json.dumps(merged_map, ensure_ascii=False), default_language, default_audio_language, now, rid),
+                )
+            else:
+                conn.execute(
+                    """
+                    UPDATE playlists
+                    SET localizations_json = ?,
+                        default_language = COALESCE(NULLIF(?, ''), default_language),
+                        updated_at = ?
+                    WHERE playlist_id = ?
+                    """,
+                    (json.dumps(merged_map, ensure_ascii=False), default_language, now, rid),
                 )
         return {
-            "caption_id": caption_id,
-            "video_id": video_id,
-            "language": language,
-            "name": name,
-            "track_kind": track_kind,
-            "sha256": sha,
+            "resource_type": rtype,
+            "resource_id": rid,
+            "default_language": default_language,
+            "default_audio_language": default_audio_language,
+            "languages": list(saved_locales.keys()),
+            "localizations": saved_locales,
             "updated_at": now,
         }
+
+    def list_localizations(
+        self,
+        *,
+        resource_type: str | None = None,
+        resource_id: str | None = None,
+        language: str | None = None,
+        limit: int = 200,
+    ) -> list[dict[str, Any]]:
+        pol = load_policy(self.config_dir)
+        clauses: list[str] = []
+        params: list[Any] = []
+        if resource_type:
+            clauses.append("resource_type = ?")
+            params.append(resource_type.strip().lower())
+        if resource_id:
+            clauses.append("resource_id = ?")
+            params.append(resource_id.strip())
+        if language:
+            clauses.append("lower(language) = ?")
+            params.append(language.strip().lower())
+        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        params.append(max(1, min(500, int(limit))))
+        with self._lock, self._connect() as conn:
+            rows = conn.execute(
+                f"SELECT * FROM localizations {where} ORDER BY resource_id ASC, language ASC LIMIT ?",
+                params,
+            ).fetchall()
+        out: list[dict[str, Any]] = []
+        for r in rows:
+            vid_arg = r["resource_id"] if r["resource_type"] == "video" else ""
+            if pol.is_ignored(account_id=r["account_id"], channel_id=r["channel_id"], video_id=vid_arg, text=f"{r['title']} {r['description']}"):
+                continue
+            out.append(
+                {
+                    "resource_type": r["resource_type"],
+                    "resource_id": r["resource_id"],
+                    "language": r["language"],
+                    "channel_id": r["channel_id"],
+                    "account_id": r["account_id"],
+                    "title": pol.redact_text(r["title"]),
+                    "description": pol.redact_text(r["description"]),
+                    "chapters": json.loads(r["chapters_json"] or "[]"),
+                    "sha256": r["sha256"],
+                    "meta": json.loads(r["meta_json"] or "{}"),
+                    "updated_at": r["updated_at"],
+                }
+            )
+        return out
 
     def upsert_subscription(
         self,
@@ -2449,6 +2732,7 @@ class YouTubeVault:
             "comments",
             "playlists",
             "captions",
+            "localizations",
             "subscriptions",
             "analytics_snapshots",
             "drafts",

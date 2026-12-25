@@ -58,7 +58,7 @@
 | **Multi-User &amp; Brand Accounts** | Per-account / per-Brand-Account encrypted OAuth2 tokens | Multi-profile Chrome/Edge switching &amp; `channel_switcher` discovery | Multi-archive tagging | Explicit `account_id` + `channel_id` targeting |
 | **Video &amp; Shorts Uploads** | Resumable 8 MiB chunked upload, `thumbnails.set`, `playlistItems.insert` | Live Studio uploader, active-tab Polymer playlist selection, zero quota cost | `videos/*.json` | Dry-run preflight validation + `oEmbed 200 OK` guard |
 | **Comments &amp; Moderation** | `commentThreads.list`, replies, top-level comments, hold/publish/reject/ban/delete | Studio inbox sync (`ytcp-comment-thread`) | `my-comments/*.csv` | Non-destructive chain-of-custody + dry-run gate |
-| **Playlists &amp; Captions** | Create playlists, add videos, track transcripts | Studio playlists &amp; channel switching | `playlists/*.csv` | Dry-run gated mutations |
+| **Playlists &amp; Captions** | Create playlists, localize titles/descriptions (`videos.update` / `playlists.update`), `.srt`/`.vtt` captions (`captions.list`/`insert`/`update`/`download`) | Studio playlists, Translations editor &amp; subtitle upload | `playlists/*.csv` | Dry-run gated mutations + 10-locale validator |
 | **Data, Analytics &amp; Quota** | YouTube Analytics API v2 reports + Pacific-day quota unit ledger | Studio analytics &amp; video stats | `watch-history.json`, `subscriptions.csv` | Local SQLite FTS5 search &amp; SHA-256 exports |
 | **Series Cadence Engine** | Multi-channel collision-free release scheduler (`America/Chicago` / any IANA TZ) | Studio scheduling support | Exportable bundles | Dry-run `plan` before `enqueue` |
 

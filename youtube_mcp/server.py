@@ -35,6 +35,7 @@ from .roshi_ecosystem import (
     get_ecosystem_status,
     register_with_server_manager,
 )
+from .subtitles import prepare_multilingual_video_package
 from .vault import YouTubeVault
 from .youtube_api import (
     YouTubeApiClient,
@@ -489,6 +490,265 @@ def manage_playlist(
             )
         )
     return _json({"playlists": _VAULT.list_playlists(channel_id=eff_cid or None, account_id=eff_acc or None)})
+
+
+# ── Multilingual Localizations & Captions (.srt / .vtt) ────────────────────
+
+@mcp.tool()
+def update_youtube_localizations(
+    localizations: dict[str, dict[str, Any]],
+    video_id: str = "",
+    playlist_id: str = "",
+    default_language: str = "",
+    default_audio_language: str = "",
+    account_id: str = "",
+    channel_id: str = "",
+    transport: str = "auto",
+    dry_run: bool = True,
+    confirm: bool = False,
+) -> str:
+    """Update localized YouTube titles, descriptions & chapters for a video or playlist (Official API v3 or TWiN's Bridge Studio; dry_run=True default)."""
+    ch = _VAULT.resolve_channel(channel_id=channel_id or None, account_id=account_id or None, for_write=not dry_run)
+    eff_acc = account_id or (ch["account_id"] if ch else "")
+    eff_cid = ch["channel_id"] if ch else channel_id
+    if playlist_id and not video_id:
+        return _json(
+            _API.update_playlist_localizations(
+                account_id=eff_acc,
+                playlist_id=playlist_id,
+                localizations=localizations,
+                default_language=default_language,
+                channel_id=eff_cid,
+                dry_run=dry_run,
+                confirm=confirm,
+            )
+        )
+    mode = _resolve_transport(transport, eff_acc)
+    if mode == "bridge":
+        return _json(
+            _BROWSER.update_localizations_studio(
+                video_id=video_id,
+                localizations=localizations,
+                channel_id=eff_cid,
+                account_id=eff_acc,
+                dry_run=dry_run,
+                confirm=confirm,
+            )
+        )
+    return _json(
+        _API.update_video_localizations(
+            account_id=eff_acc,
+            video_id=video_id,
+            localizations=localizations,
+            default_language=default_language,
+            default_audio_language=default_audio_language,
+            channel_id=eff_cid,
+            dry_run=dry_run,
+            confirm=confirm,
+        )
+    )
+
+
+@mcp.tool()
+def upload_youtube_captions(
+    video_id: str,
+    language: str,
+    caption_path: str = "",
+    caption_content: str = "",
+    name: str = "",
+    is_draft: bool = False,
+    caption_id: str = "",
+    account_id: str = "",
+    channel_id: str = "",
+    transport: str = "auto",
+    dry_run: bool = True,
+    confirm: bool = False,
+) -> str:
+    """Upload or update `.srt`/`.vtt` captions on a YouTube video (Official API v3 `captions.insert`/`captions.update` or TWiN's Bridge Studio; dry_run=True default)."""
+    ch = _VAULT.resolve_channel(channel_id=channel_id or None, account_id=account_id or None, for_write=not dry_run)
+    eff_acc = account_id or (ch["account_id"] if ch else "")
+    eff_cid = ch["channel_id"] if ch else channel_id
+    mode = _resolve_transport(transport, eff_acc)
+    if mode == "bridge" and not caption_id:
+        return _json(
+            _BROWSER.upload_captions_studio(
+                video_id=video_id,
+                language=language,
+                caption_path=caption_path,
+                caption_content=caption_content,
+                name=name,
+                channel_id=eff_cid,
+                account_id=eff_acc,
+                dry_run=dry_run,
+                confirm=confirm,
+            )
+        )
+    if caption_id:
+        return _json(
+            _API.update_caption(
+                account_id=eff_acc,
+                caption_id=caption_id,
+                video_id=video_id,
+                language=language,
+                caption_path=caption_path,
+                caption_content=caption_content,
+                name=name,
+                is_draft=is_draft,
+                channel_id=eff_cid,
+                dry_run=dry_run,
+                confirm=confirm,
+            )
+        )
+    return _json(
+        _API.insert_caption(
+            account_id=eff_acc,
+            video_id=video_id,
+            language=language,
+            caption_path=caption_path,
+            caption_content=caption_content,
+            name=name,
+            is_draft=is_draft,
+            channel_id=eff_cid,
+            dry_run=dry_run,
+            confirm=confirm,
+        )
+    )
+
+
+@mcp.tool()
+def list_youtube_captions(
+    video_id: str,
+    account_id: str = "",
+    channel_id: str = "",
+    sync_from_api: bool = False,
+    download_caption_id: str = "",
+    tfmt: str = "srt",
+    tlang: str = "",
+    output_path: str = "",
+) -> str:
+    """List vaulted or live API caption tracks for a video, or download a specific caption track (`captions.download`)."""
+    ch = _VAULT.resolve_channel(channel_id=channel_id or None, account_id=account_id or None)
+    eff_acc = account_id or (ch["account_id"] if ch else "")
+    eff_cid = ch["channel_id"] if ch else channel_id
+    if download_caption_id:
+        return _json(
+            _API.download_caption(
+                account_id=eff_acc,
+                caption_id=download_caption_id,
+                tfmt=tfmt,
+                tlang=tlang,
+                video_id=video_id,
+                channel_id=eff_cid,
+                output_path=output_path,
+            )
+        )
+    if sync_from_api:
+        return _json(_API.list_captions(account_id=eff_acc, video_id=video_id, channel_id=eff_cid))
+    return _json(
+        {
+            "video_id": video_id,
+            "captions": _VAULT.list_captions(video_id=video_id, channel_id=eff_cid or None),
+            "localizations": _VAULT.list_localizations(resource_type="video", resource_id=video_id),
+        }
+    )
+
+
+@mcp.tool()
+def prepare_youtube_multilingual_pack(
+    video_id: str = "",
+    localizations: dict[str, dict[str, Any]] | None = None,
+    captions: dict[str, Any] | None = None,
+    script_sections: list[dict[str, Any]] | None = None,
+    script_text: str = "",
+    default_language: str = "en",
+    default_audio_language: str = "en",
+    required_brands: list[str] | None = None,
+    output_dir: str = "",
+    apply: bool = False,
+    replace_existing_captions: bool = False,
+    account_id: str = "",
+    channel_id: str = "",
+    transport: str = "auto",
+    dry_run: bool = True,
+    confirm: bool = False,
+) -> str:
+    """Build & validate a 10-locale YouTube localization + `.srt`/`.vtt` translation pack (optionally apply via API/Studio; dry_run=True default)."""
+    if not apply:
+        return _json(
+            prepare_multilingual_video_package(
+                video_id=video_id,
+                localizations=localizations,
+                captions=captions,
+                script_sections=script_sections,
+                script_text=script_text,
+                default_language=default_language,
+                required_brands=required_brands or (),
+                output_dir=output_dir or None,
+            )
+        )
+    ch = _VAULT.resolve_channel(channel_id=channel_id or None, account_id=account_id or None, for_write=not dry_run)
+    eff_acc = account_id or (ch["account_id"] if ch else "")
+    eff_cid = ch["channel_id"] if ch else channel_id
+    mode = _resolve_transport(transport, eff_acc)
+    if mode == "bridge":
+        pack = prepare_multilingual_video_package(
+            video_id=video_id,
+            localizations=localizations,
+            captions=captions,
+            script_sections=script_sections,
+            script_text=script_text,
+            default_language=default_language,
+            required_brands=required_brands or (),
+            output_dir=output_dir or None,
+        )
+        if not pack["validation"]["valid"] or dry_run:
+            return _json(
+                {
+                    "status": "dry_run_preview" if pack["validation"]["valid"] else "validation_failed",
+                    "transport": "twin_bridge_studio",
+                    "package": pack,
+                }
+            )
+        loc_res = (
+            _BROWSER.update_localizations_studio(
+                video_id=video_id,
+                localizations=pack["localizations"],
+                channel_id=eff_cid,
+                account_id=eff_acc,
+                dry_run=dry_run,
+                confirm=confirm,
+            )
+            if pack["localizations"]
+            else None
+        )
+        cap_res = {
+            lang: _BROWSER.upload_captions_studio(
+                video_id=video_id,
+                language=lang,
+                caption_content=cinfo["srt"],
+                name=cinfo["name"],
+                channel_id=eff_cid,
+                account_id=eff_acc,
+                dry_run=dry_run,
+                confirm=confirm,
+            )
+            for lang, cinfo in pack["captions"].items()
+        }
+        return _json({"status": "applied_studio", "video_id": video_id, "localizations": loc_res, "captions": cap_res})
+    return _json(
+        _API.apply_youtube_translations(
+            account_id=eff_acc,
+            video_id=video_id,
+            localizations=localizations,
+            captions=captions,
+            default_language=default_language,
+            default_audio_language=default_audio_language,
+            channel_id=eff_cid,
+            replace_existing_captions=replace_existing_captions,
+            dry_run=dry_run,
+            confirm=confirm,
+        )
+    )
 
 
 # ── Dry-Run-Gated Comment Replies, Posts & Moderation ───────────────────────

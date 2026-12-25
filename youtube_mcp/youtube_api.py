@@ -44,6 +44,8 @@ from .config import (
 )
 from .crypto import read_encrypted_json, write_encrypted_json
 from .media import (
+    MAX_DESCRIPTION_CHARS,
+    MAX_TITLE_CHARS,
     extract_video_id,
     parse_chapters,
     prepare_thumbnail,
@@ -51,6 +53,14 @@ from .media import (
     verify_video_oembed,
 )
 from .policy import PolicyViolationError, load_policy
+from .subtitles import (
+    LANGUAGE_META,
+    build_localized_description,
+    cues_to_plain_text,
+    normalize_language_code,
+    parse_subtitles,
+    prepare_multilingual_video_package,
+)
 from .vault import YouTubeVault
 
 
@@ -1156,3 +1166,707 @@ class YouTubeApiClient:
             summary=f"Moderated comment {comment_id}: {act}",
         )
         return {"status": "moderated", "comment_id": comment_id, "action": act}
+
+    # ── Video & Playlist Localizations + Captions (.srt / .vtt) ─────────────
+
+    @staticmethod
+    def _build_multipart_related(metadata: dict[str, Any], media_bytes: bytes, *, media_content_type: str = "application/octet-stream") -> tuple[bytes, str]:
+        boundary = f"roshi_yt_{secrets.token_hex(12)}"
+        meta_bytes = json.dumps(metadata, ensure_ascii=False).encode("utf-8")
+        body = (
+            f"--{boundary}\r\n"
+            "Content-Type: application/json; charset=UTF-8\r\n\r\n"
+        ).encode("utf-8") + meta_bytes + (
+            f"\r\n--{boundary}\r\n"
+            f"Content-Type: {media_content_type}\r\n\r\n"
+        ).encode("utf-8") + media_bytes + f"\r\n--{boundary}--\r\n".encode("utf-8")
+        return body, f"multipart/related; boundary={boundary}"
+
+    def update_video_localizations(
+        self,
+        *,
+        account_id: str,
+        video_id: str,
+        localizations: dict[str, dict[str, Any]],
+        default_language: str = "",
+        default_audio_language: str = "",
+        channel_id: str = "",
+        dry_run: bool = True,
+        confirm: bool = False,
+    ) -> dict[str, Any]:
+        """Update localized titles, descriptions & chapters on a YouTube video (`videos.update`)."""
+        pol = load_policy(self.config_dir)
+        vid = extract_video_id(video_id)
+        pol.assert_mutation_allowed(
+            "update_video_localizations",
+            surface="videos",
+            dry_run=dry_run,
+            confirm=confirm,
+            account_id=account_id,
+            channel_id=channel_id,
+            video_id=vid,
+        )
+        if not vid:
+            raise ValueError("video_id is required")
+
+        norm_locs: dict[str, dict[str, str]] = {}
+        errors: list[str] = []
+        for raw_lang, entry in (localizations or {}).items():
+            if not isinstance(entry, dict):
+                continue
+            lang = normalize_language_code(raw_lang)
+            if not lang:
+                continue
+            title = str(entry.get("title") or "").strip()
+            chapters = entry.get("chapters") if isinstance(entry.get("chapters"), list) else None
+            desc = build_localized_description(
+                str(entry.get("description") or ""),
+                chapters=chapters,
+                chapters_heading=str(entry.get("chapters_heading") or "Chapters:"),
+            )
+            if not title:
+                errors.append(f"[{lang}] Localized title is required.")
+            elif len(title) > MAX_TITLE_CHARS:
+                errors.append(f"[{lang}] Title exceeds {MAX_TITLE_CHARS} chars ({len(title)}).")
+            if len(desc) > MAX_DESCRIPTION_CHARS:
+                errors.append(f"[{lang}] Description exceeds {MAX_DESCRIPTION_CHARS} chars ({len(desc)}).")
+            norm_locs[lang] = {"title": title, "description": desc}
+
+        if not norm_locs:
+            errors.append("Provide at least one localization entry {lang: {title, description}}.")
+        if errors:
+            return {"status": "validation_failed", "dry_run": dry_run, "video_id": vid, "errors": errors}
+
+        def_lang = normalize_language_code(default_language) if default_language else ""
+        def_audio = normalize_language_code(default_audio_language) if default_audio_language else ""
+        est_quota = YOUTUBE_API_QUOTA_COSTS["videos.list"] + YOUTUBE_API_QUOTA_COSTS["videos.update"]
+
+        if dry_run:
+            return {
+                "status": "dry_run_preview",
+                "transport": "youtube_data_api_v3",
+                "account_id": account_id,
+                "channel_id": channel_id,
+                "video_id": vid,
+                "default_language": def_lang,
+                "default_audio_language": def_audio,
+                "languages": list(norm_locs.keys()),
+                "localizations": norm_locs,
+                "estimated_quota_units": est_quota,
+                "next_step": "Pass dry_run=False, confirm=True after reviewing localized titles, descriptions & chapters.",
+            }
+
+        cur_resp = self._request(
+            "GET",
+            f"{YOUTUBE_DATA_API_BASE}/videos",
+            account_id=account_id,
+            quota_endpoint="videos.list",
+            channel_id=channel_id,
+            params={"part": "snippet,localizations", "id": vid},
+        )
+        items = cur_resp.get("items") or []
+        if not items:
+            raise ValueError(f"Video {vid!r} not found on YouTube Data API v3.")
+        cur_item = items[0]
+        cur_snippet = dict(cur_item.get("snippet") or {})
+        merged_locs = dict(cur_item.get("localizations") or {})
+        merged_locs.update(norm_locs)
+
+        if def_lang:
+            cur_snippet["defaultLanguage"] = def_lang
+            if def_lang in norm_locs:
+                cur_snippet["title"] = norm_locs[def_lang]["title"]
+                if norm_locs[def_lang]["description"]:
+                    cur_snippet["description"] = norm_locs[def_lang]["description"]
+        if def_audio:
+            cur_snippet["defaultAudioLanguage"] = def_audio
+
+        update_body = {
+            "id": vid,
+            "snippet": {
+                "title": cur_snippet.get("title", ""),
+                "description": cur_snippet.get("description", ""),
+                "categoryId": str(cur_snippet.get("categoryId") or "28"),
+                **({"tags": cur_snippet["tags"]} if cur_snippet.get("tags") else {}),
+                **({"defaultLanguage": cur_snippet["defaultLanguage"]} if cur_snippet.get("defaultLanguage") else {}),
+                **({"defaultAudioLanguage": cur_snippet["defaultAudioLanguage"]} if cur_snippet.get("defaultAudioLanguage") else {}),
+            },
+            "localizations": merged_locs,
+        }
+        updated = self._request(
+            "PUT",
+            f"{YOUTUBE_DATA_API_BASE}/videos",
+            account_id=account_id,
+            quota_endpoint="videos.update",
+            channel_id=str(cur_snippet.get("channelId") or channel_id),
+            params={"part": "snippet,localizations"},
+            json_body=update_body,
+        )
+        eff_cid = str((updated.get("snippet") or {}).get("channelId") or cur_snippet.get("channelId") or channel_id)
+        vaulted = self.vault.upsert_localizations(
+            resource_type="video",
+            resource_id=vid,
+            localizations=merged_locs,
+            default_language=def_lang or str(cur_snippet.get("defaultLanguage") or ""),
+            default_audio_language=def_audio or str(cur_snippet.get("defaultAudioLanguage") or ""),
+            channel_id=eff_cid,
+            account_id=account_id,
+            meta={"source": "youtube_data_api_v3"},
+        )
+        self.vault.log_audit(
+            "update_video_localizations_api",
+            surface="videos",
+            account_id=account_id,
+            channel_id=eff_cid,
+            target_id=vid,
+            summary=f"Updated {len(norm_locs)} localization(s) on video {vid}",
+        )
+        return {
+            "status": "updated",
+            "transport": "youtube_data_api_v3",
+            "video_id": vid,
+            "channel_id": eff_cid,
+            "languages": list(merged_locs.keys()),
+            "vaulted": vaulted,
+            "api_response": updated,
+        }
+
+    def update_playlist_localizations(
+        self,
+        *,
+        account_id: str,
+        playlist_id: str,
+        localizations: dict[str, dict[str, Any]],
+        default_language: str = "",
+        channel_id: str = "",
+        dry_run: bool = True,
+        confirm: bool = False,
+    ) -> dict[str, Any]:
+        """Update localized titles & descriptions on a YouTube playlist (`playlists.update`)."""
+        pol = load_policy(self.config_dir)
+        pid = str(playlist_id or "").strip()
+        pol.assert_mutation_allowed(
+            "update_playlist_localizations",
+            surface="playlists",
+            dry_run=dry_run,
+            confirm=confirm,
+            account_id=account_id,
+            channel_id=channel_id,
+        )
+        if not pid:
+            raise ValueError("playlist_id is required")
+
+        norm_locs: dict[str, dict[str, str]] = {}
+        for raw_lang, entry in (localizations or {}).items():
+            if not isinstance(entry, dict):
+                continue
+            lang = normalize_language_code(raw_lang)
+            if not lang:
+                continue
+            title = str(entry.get("title") or "").strip()
+            desc = str(entry.get("description") or "").strip()
+            if title:
+                norm_locs[lang] = {"title": title[:150], "description": desc[:MAX_DESCRIPTION_CHARS]}
+        if not norm_locs:
+            return {"status": "validation_failed", "dry_run": dry_run, "errors": ["Provide at least one localization with title."]}
+
+        def_lang = normalize_language_code(default_language) if default_language else ""
+        if dry_run:
+            return {
+                "status": "dry_run_preview",
+                "transport": "youtube_data_api_v3",
+                "account_id": account_id,
+                "playlist_id": pid,
+                "default_language": def_lang,
+                "languages": list(norm_locs.keys()),
+                "localizations": norm_locs,
+                "estimated_quota_units": YOUTUBE_API_QUOTA_COSTS["playlists.list"] + YOUTUBE_API_QUOTA_COSTS["playlists.update"],
+            }
+
+        cur_resp = self._request(
+            "GET",
+            f"{YOUTUBE_DATA_API_BASE}/playlists",
+            account_id=account_id,
+            quota_endpoint="playlists.list",
+            channel_id=channel_id,
+            params={"part": "snippet,localizations", "id": pid},
+        )
+        items = cur_resp.get("items") or []
+        if not items:
+            raise ValueError(f"Playlist {pid!r} not found on YouTube Data API v3.")
+        cur_item = items[0]
+        cur_snippet = dict(cur_item.get("snippet") or {})
+        merged_locs = dict(cur_item.get("localizations") or {})
+        merged_locs.update(norm_locs)
+        if def_lang:
+            cur_snippet["defaultLanguage"] = def_lang
+            if def_lang in norm_locs:
+                cur_snippet["title"] = norm_locs[def_lang]["title"]
+                cur_snippet["description"] = norm_locs[def_lang]["description"]
+
+        updated = self._request(
+            "PUT",
+            f"{YOUTUBE_DATA_API_BASE}/playlists",
+            account_id=account_id,
+            quota_endpoint="playlists.update",
+            channel_id=str(cur_snippet.get("channelId") or channel_id),
+            params={"part": "snippet,localizations"},
+            json_body={
+                "id": pid,
+                "snippet": {
+                    "title": cur_snippet.get("title", ""),
+                    "description": cur_snippet.get("description", ""),
+                    **({"defaultLanguage": cur_snippet["defaultLanguage"]} if cur_snippet.get("defaultLanguage") else {}),
+                },
+                "localizations": merged_locs,
+            },
+        )
+        eff_cid = str((updated.get("snippet") or {}).get("channelId") or cur_snippet.get("channelId") or channel_id)
+        vaulted = self.vault.upsert_localizations(
+            resource_type="playlist",
+            resource_id=pid,
+            localizations=merged_locs,
+            default_language=def_lang or str(cur_snippet.get("defaultLanguage") or ""),
+            channel_id=eff_cid,
+            account_id=account_id,
+            meta={"source": "youtube_data_api_v3"},
+        )
+        return {"status": "updated", "transport": "youtube_data_api_v3", "playlist_id": pid, "vaulted": vaulted, "api_response": updated}
+
+    def list_captions(
+        self,
+        *,
+        account_id: str,
+        video_id: str,
+        channel_id: str = "",
+    ) -> dict[str, Any]:
+        """List all caption tracks for a video (`captions.list`) and sync metadata into `YouTubeVault`."""
+        pol = load_policy(self.config_dir)
+        vid = extract_video_id(video_id)
+        pol.assert_allowed(surface="captions", account_id=account_id, channel_id=channel_id, video_id=vid)
+        data = self._request(
+            "GET",
+            f"{YOUTUBE_DATA_API_BASE}/captions",
+            account_id=account_id,
+            quota_endpoint="captions.list",
+            channel_id=channel_id,
+            params={"part": "snippet", "videoId": vid},
+        )
+        saved: list[dict[str, Any]] = []
+        for it in data.get("items") or []:
+            sn = it.get("snippet") or {}
+            saved.append(
+                self.vault.upsert_caption(
+                    caption_id=str(it.get("id") or ""),
+                    video_id=str(sn.get("videoId") or vid),
+                    channel_id=channel_id,
+                    language=str(sn.get("language") or "en"),
+                    name=str(sn.get("name") or ""),
+                    track_kind=str(sn.get("trackKind") or "standard"),
+                    is_draft=bool(sn.get("isDraft", False)),
+                    meta={"source": "youtube_data_api_v3", "status": sn.get("status", "")},
+                )
+            )
+        return {"status": "ok", "video_id": vid, "caption_count": len(saved), "captions": saved}
+
+    def insert_caption(
+        self,
+        *,
+        account_id: str,
+        video_id: str,
+        language: str,
+        caption_path: str = "",
+        caption_content: str = "",
+        name: str = "",
+        is_draft: bool = False,
+        sync_timing: bool = False,
+        channel_id: str = "",
+        dry_run: bool = True,
+        confirm: bool = False,
+    ) -> dict[str, Any]:
+        """Upload an `.srt` or `.vtt` caption track to a YouTube video (`captions.insert`, dry-run gated)."""
+        pol = load_policy(self.config_dir)
+        vid = extract_video_id(video_id)
+        pol.assert_mutation_allowed(
+            "insert_caption",
+            surface="captions",
+            dry_run=dry_run,
+            confirm=confirm,
+            account_id=account_id,
+            channel_id=channel_id,
+            video_id=vid,
+        )
+        lang = normalize_language_code(language)
+        if not vid or not lang:
+            raise ValueError("video_id and language are required")
+
+        fmt = "srt"
+        raw_text = str(caption_content or "")
+        resolved_path = ""
+        if caption_path:
+            cpath = Path(caption_path).expanduser().resolve()
+            if not cpath.is_file():
+                raise FileNotFoundError(f"Caption file not found: {cpath}")
+            resolved_path = str(cpath)
+            raw_text = cpath.read_text(encoding="utf-8-sig")
+            if cpath.suffix.lower() == ".vtt":
+                fmt = "vtt"
+        elif raw_text.lstrip().upper().startswith("WEBVTT"):
+            fmt = "vtt"
+
+        cues = parse_subtitles(raw_text, fmt=fmt)
+        if not cues:
+            return {"status": "validation_failed", "dry_run": dry_run, "errors": ["Caption file/content parsed 0 valid cues."]}
+
+        track_name = str(name or LANGUAGE_META.get(lang, {}).get("native_name") or lang).strip()
+        if dry_run:
+            return {
+                "status": "dry_run_preview",
+                "transport": "youtube_data_api_v3",
+                "account_id": account_id,
+                "channel_id": channel_id,
+                "video_id": vid,
+                "language": lang,
+                "name": track_name,
+                "is_draft": bool(is_draft),
+                "format": fmt,
+                "cue_count": len(cues),
+                "caption_path": resolved_path,
+                "estimated_quota_units": YOUTUBE_API_QUOTA_COSTS["captions.insert"],
+            }
+
+        self._check_and_record_quota(account_id, "captions.insert", channel_id=channel_id)
+        headers, auth_params = self._get_auth_headers_and_params(account_id)
+        metadata = {
+            "snippet": {
+                "videoId": vid,
+                "language": lang,
+                "name": track_name,
+                "isDraft": bool(is_draft),
+            }
+        }
+        body, ctype = self._build_multipart_related(metadata, raw_text.encode("utf-8"))
+        resp = httpx.post(
+            f"{YOUTUBE_UPLOAD_API_BASE}/captions",
+            headers={**headers, "Content-Type": ctype},
+            params={
+                **auth_params,
+                "uploadType": "multipart",
+                "part": "snippet",
+                "sync": "true" if sync_timing else "false",
+            },
+            content=body,
+            timeout=60.0,
+        )
+        resp.raise_for_status()
+        res = resp.json()
+        sn = res.get("snippet") or {}
+        cap_id = str(res.get("id") or f"cap_{vid}_{lang}")
+        vaulted = self.vault.upsert_caption(
+            caption_id=cap_id,
+            video_id=vid,
+            channel_id=channel_id,
+            language=str(sn.get("language") or lang),
+            name=str(sn.get("name") or track_name),
+            track_kind=str(sn.get("trackKind") or "standard"),
+            is_draft=bool(sn.get("isDraft", is_draft)),
+            fmt=fmt,
+            content=raw_text,
+            transcript_text=cues_to_plain_text(cues),
+            meta={"source": "youtube_data_api_v3_insert"},
+        )
+        self.vault.log_audit(
+            "insert_caption_api",
+            surface="captions",
+            account_id=account_id,
+            channel_id=channel_id,
+            target_id=cap_id,
+            summary=f"Uploaded {lang} ({fmt}) captions to {vid}",
+        )
+        return {"status": "uploaded", "transport": "youtube_data_api_v3", "caption": vaulted, "api_response": res}
+
+    def update_caption(
+        self,
+        *,
+        account_id: str,
+        caption_id: str,
+        video_id: str = "",
+        language: str = "",
+        caption_path: str = "",
+        caption_content: str = "",
+        name: str = "",
+        is_draft: bool | None = None,
+        channel_id: str = "",
+        dry_run: bool = True,
+        confirm: bool = False,
+    ) -> dict[str, Any]:
+        """Update an existing YouTube caption track (`captions.update`, dry-run gated)."""
+        pol = load_policy(self.config_dir)
+        vid = extract_video_id(video_id) if video_id else ""
+        pol.assert_mutation_allowed(
+            "update_caption",
+            surface="captions",
+            dry_run=dry_run,
+            confirm=confirm,
+            account_id=account_id,
+            channel_id=channel_id,
+            video_id=vid,
+        )
+        if not caption_id.strip():
+            raise ValueError("caption_id is required")
+
+        raw_text = str(caption_content or "")
+        fmt = "srt"
+        if caption_path:
+            cpath = Path(caption_path).expanduser().resolve()
+            if not cpath.is_file():
+                raise FileNotFoundError(f"Caption file not found: {cpath}")
+            raw_text = cpath.read_text(encoding="utf-8-sig")
+            if cpath.suffix.lower() == ".vtt":
+                fmt = "vtt"
+        elif raw_text.lstrip().upper().startswith("WEBVTT"):
+            fmt = "vtt"
+
+        cues = parse_subtitles(raw_text, fmt=fmt) if raw_text.strip() else []
+        if raw_text.strip() and not cues:
+            return {"status": "validation_failed", "dry_run": dry_run, "errors": ["Replacement caption parsed 0 valid cues."]}
+
+        if dry_run:
+            return {
+                "status": "dry_run_preview",
+                "transport": "youtube_data_api_v3",
+                "account_id": account_id,
+                "caption_id": caption_id,
+                "video_id": vid,
+                "language": language,
+                "is_draft": is_draft,
+                "replacing_content": bool(raw_text.strip()),
+                "cue_count": len(cues),
+                "estimated_quota_units": YOUTUBE_API_QUOTA_COSTS["captions.update"],
+            }
+
+        snippet: dict[str, Any] = {}
+        if is_draft is not None:
+            snippet["isDraft"] = bool(is_draft)
+        if name:
+            snippet["name"] = name
+        metadata: dict[str, Any] = {"id": caption_id, "snippet": snippet}
+
+        if raw_text.strip():
+            self._check_and_record_quota(account_id, "captions.update", channel_id=channel_id)
+            headers, auth_params = self._get_auth_headers_and_params(account_id)
+            body, ctype = self._build_multipart_related(metadata, raw_text.encode("utf-8"))
+            resp = httpx.put(
+                f"{YOUTUBE_UPLOAD_API_BASE}/captions",
+                headers={**headers, "Content-Type": ctype},
+                params={**auth_params, "uploadType": "multipart", "part": "snippet"},
+                content=body,
+                timeout=60.0,
+            )
+            resp.raise_for_status()
+            res = resp.json()
+        else:
+            res = self._request(
+                "PUT",
+                f"{YOUTUBE_DATA_API_BASE}/captions",
+                account_id=account_id,
+                quota_endpoint="captions.update",
+                channel_id=channel_id,
+                params={"part": "snippet"},
+                json_body=metadata,
+            )
+
+        sn = res.get("snippet") or {}
+        eff_vid = str(sn.get("videoId") or vid)
+        eff_lang = str(sn.get("language") or language or "en")
+        vaulted = (
+            self.vault.upsert_caption(
+                caption_id=str(res.get("id") or caption_id),
+                video_id=eff_vid,
+                channel_id=channel_id,
+                language=eff_lang,
+                name=str(sn.get("name") or name),
+                track_kind=str(sn.get("trackKind") or "standard"),
+                is_draft=bool(sn.get("isDraft", bool(is_draft))),
+                fmt=fmt,
+                content=raw_text,
+                transcript_text=cues_to_plain_text(cues) if cues else "",
+                meta={"source": "youtube_data_api_v3_update"},
+            )
+            if eff_vid
+            else None
+        )
+        return {"status": "updated", "transport": "youtube_data_api_v3", "caption": vaulted, "api_response": res}
+
+    def download_caption(
+        self,
+        *,
+        account_id: str,
+        caption_id: str,
+        tfmt: str = "srt",
+        tlang: str = "",
+        video_id: str = "",
+        channel_id: str = "",
+        output_path: str = "",
+    ) -> dict[str, Any]:
+        """Download a caption track (`captions.download`), vault transcript text, and optionally save to disk."""
+        pol = load_policy(self.config_dir)
+        vid = extract_video_id(video_id) if video_id else ""
+        pol.assert_allowed(surface="captions", account_id=account_id, channel_id=channel_id, video_id=vid)
+        self._check_and_record_quota(account_id, "captions.download", channel_id=channel_id)
+        headers, auth_params = self._get_auth_headers_and_params(account_id)
+        params: dict[str, Any] = {**auth_params}
+        if tfmt:
+            params["tfmt"] = tfmt.strip().lower()
+        if tlang:
+            params["tlang"] = normalize_language_code(tlang)
+        resp = httpx.get(
+            f"{YOUTUBE_DATA_API_BASE}/captions/{urllib.parse.quote(caption_id, safe='')}",
+            headers=headers,
+            params=params,
+            timeout=30.0,
+        )
+        resp.raise_for_status()
+        text = resp.text
+        cues = parse_subtitles(text, fmt=tfmt or "auto")
+        saved_path = ""
+        if output_path:
+            out_p = Path(output_path).expanduser().resolve()
+            out_p.parent.mkdir(parents=True, exist_ok=True)
+            out_p.write_text(text, encoding="utf-8")
+            saved_path = str(out_p)
+        vaulted = None
+        if vid:
+            vaulted = self.vault.upsert_caption(
+                caption_id=caption_id,
+                video_id=vid,
+                channel_id=channel_id,
+                language=normalize_language_code(tlang) if tlang else "en",
+                fmt=tfmt or "srt",
+                content=text,
+                transcript_text=cues_to_plain_text(cues),
+                meta={"source": "youtube_data_api_v3_download"},
+            )
+        return {
+            "status": "downloaded",
+            "caption_id": caption_id,
+            "format": tfmt or "srt",
+            "cue_count": len(cues),
+            "output_path": saved_path,
+            "content": text,
+            "caption": vaulted,
+        }
+
+    def apply_youtube_translations(
+        self,
+        *,
+        account_id: str,
+        video_id: str,
+        localizations: dict[str, dict[str, Any]] | None = None,
+        captions: dict[str, Any] | None = None,
+        default_language: str = "en",
+        default_audio_language: str = "en",
+        channel_id: str = "",
+        replace_existing_captions: bool = False,
+        dry_run: bool = True,
+        confirm: bool = False,
+    ) -> dict[str, Any]:
+        """Batch-apply multilingual metadata localizations and `.srt`/`.vtt` captions (`dry_run=True` default)."""
+        pol = load_policy(self.config_dir)
+        vid = extract_video_id(video_id)
+        pol.assert_mutation_allowed(
+            "apply_youtube_translations",
+            surface="captions",
+            dry_run=dry_run,
+            confirm=confirm,
+            account_id=account_id,
+            channel_id=channel_id,
+            video_id=vid,
+        )
+        pack = prepare_multilingual_video_package(
+            video_id=vid,
+            localizations=localizations,
+            captions=captions,
+            default_language=default_language,
+        )
+        if not pack["validation"]["valid"]:
+            return {"status": "validation_failed", "dry_run": dry_run, "package": pack}
+
+        est_quota = 0
+        if pack["localizations"]:
+            est_quota += YOUTUBE_API_QUOTA_COSTS["videos.list"] + YOUTUBE_API_QUOTA_COSTS["videos.update"]
+        if pack["captions"]:
+            est_quota += YOUTUBE_API_QUOTA_COSTS["captions.list"] + len(pack["captions"]) * YOUTUBE_API_QUOTA_COSTS["captions.insert"]
+
+        if dry_run:
+            return {
+                "status": "dry_run_preview",
+                "transport": "youtube_data_api_v3",
+                "account_id": account_id,
+                "channel_id": channel_id,
+                "video_id": vid,
+                "default_language": pack["default_language"],
+                "localization_languages": list(pack["localizations"].keys()),
+                "caption_languages": list(pack["captions"].keys()),
+                "estimated_quota_units": est_quota,
+                "validation": pack["validation"],
+                "next_step": "Pass dry_run=False, confirm=True to apply localizations & upload caption tracks.",
+            }
+
+        loc_res = None
+        if pack["localizations"]:
+            loc_res = self.update_video_localizations(
+                account_id=account_id,
+                video_id=vid,
+                localizations=pack["localizations"],
+                default_language=pack["default_language"],
+                default_audio_language=default_audio_language,
+                channel_id=channel_id,
+                dry_run=False,
+                confirm=True,
+            )
+
+        cap_results: dict[str, Any] = {}
+        if pack["captions"]:
+            existing_caps = self.list_captions(account_id=account_id, video_id=vid, channel_id=channel_id)
+            by_lang = {
+                normalize_language_code(c["language"]): c
+                for c in (existing_caps.get("captions") or [])
+            }
+            for lang, cinfo in pack["captions"].items():
+                existing = by_lang.get(lang)
+                if existing and replace_existing_captions:
+                    cap_results[lang] = self.update_caption(
+                        account_id=account_id,
+                        caption_id=existing["caption_id"],
+                        video_id=vid,
+                        language=lang,
+                        caption_content=cinfo["srt"],
+                        name=cinfo["name"],
+                        is_draft=False,
+                        channel_id=channel_id,
+                        dry_run=False,
+                        confirm=True,
+                    )
+                elif existing:
+                    cap_results[lang] = {"status": "skipped_existing", "caption_id": existing["caption_id"]}
+                else:
+                    cap_results[lang] = self.insert_caption(
+                        account_id=account_id,
+                        video_id=vid,
+                        language=lang,
+                        caption_content=cinfo["srt"],
+                        name=cinfo["name"],
+                        is_draft=False,
+                        channel_id=channel_id,
+                        dry_run=False,
+                        confirm=True,
+                    )
+
+        return {
+            "status": "applied",
+            "transport": "youtube_data_api_v3",
+            "video_id": vid,
+            "localizations": loc_res,
+            "captions": cap_results,
+        }

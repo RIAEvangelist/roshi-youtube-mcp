@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import json
+from pathlib import Path
 from typing import Any
 
 from . import CANONICAL_URL, DEFAULT_DASHBOARD_PORT, SERVICE_ID, SERVICE_NAME, SUPPORTED_SURFACES, __version__
@@ -22,6 +23,7 @@ from .media import prepare_thumbnail, validate_video_package, verify_video_oembe
 from .policy import load_policy, save_policy
 from .process_identity import apply_current_process_identity
 from .roshi_ecosystem import get_ecosystem_status, register_with_server_manager
+from .subtitles import prepare_multilingual_video_package
 from .vault import YouTubeVault
 from .youtube_api import YouTubeApiClient
 
@@ -117,6 +119,30 @@ def build_parser() -> argparse.ArgumentParser:
         choices=["status", "start", "enable-intranet", "disable-intranet", "rotate-token", "open-dashboard", "register"],
     )
     p_host.add_argument("--port", type=int, default=DEFAULT_DASHBOARD_PORT)
+
+    p_cap = sub.add_parser("captions", help="List, upload, or download `.srt`/`.vtt` captions (dry-run by default)")
+    p_cap.add_argument("action", choices=["list", "upload", "download"])
+    p_cap.add_argument("--video-id", required=True)
+    p_cap.add_argument("--language", default="en")
+    p_cap.add_argument("--file", default="")
+    p_cap.add_argument("--caption-id", default="")
+    p_cap.add_argument("--name", default="")
+    p_cap.add_argument("--format", dest="tfmt", default="srt")
+    p_cap.add_argument("--output", default="")
+    p_cap.add_argument("--account-id", default="")
+    p_cap.add_argument("--channel-id", default="")
+    p_cap.add_argument("--transport", choices=["auto", "api", "bridge"], default="auto")
+    p_cap.add_argument("--sync", action="store_true")
+    p_cap.add_argument("--confirm", action="store_true")
+
+    p_ml = sub.add_parser("multilingual", help="Validate or apply a 10-locale YouTube translation pack")
+    p_ml.add_argument("action", choices=["prepare", "apply"])
+    p_ml.add_argument("--pack-json", required=True, help="JSON file with localizations & captions")
+    p_ml.add_argument("--video-id", default="")
+    p_ml.add_argument("--output-dir", default="")
+    p_ml.add_argument("--account-id", default="")
+    p_ml.add_argument("--channel-id", default="")
+    p_ml.add_argument("--confirm", action="store_true")
 
     return p
 
@@ -289,6 +315,78 @@ def main(argv: list[str] | None = None) -> int:
         if args.action == "start":
             serve_dashboard(port=args.port)
             return 0
+
+    if args.cmd == "captions":
+        api_client = YouTubeApiClient(vault=vault)
+        if args.action == "list":
+            if args.sync and args.account_id:
+                return _out(api_client.list_captions(account_id=args.account_id, video_id=args.video_id, channel_id=args.channel_id))
+            return _out({"video_id": args.video_id, "captions": vault.list_captions(video_id=args.video_id)})
+        if args.action == "download":
+            return _out(
+                api_client.download_caption(
+                    account_id=args.account_id,
+                    caption_id=args.caption_id,
+                    tfmt=args.tfmt,
+                    video_id=args.video_id,
+                    channel_id=args.channel_id,
+                    output_path=args.output,
+                )
+            )
+        dry_run = not bool(args.confirm)
+        use_api = args.transport == "api" or (args.transport == "auto" and args.account_id and api_client.has_credentials(args.account_id))
+        if use_api:
+            return _out(
+                api_client.insert_caption(
+                    account_id=args.account_id,
+                    video_id=args.video_id,
+                    language=args.language,
+                    caption_path=args.file,
+                    name=args.name,
+                    channel_id=args.channel_id,
+                    dry_run=dry_run,
+                    confirm=bool(args.confirm),
+                )
+            )
+        return _out(
+            YouTubeBrowserController(vault=vault).upload_captions_studio(
+                video_id=args.video_id,
+                language=args.language,
+                caption_path=args.file,
+                name=args.name,
+                channel_id=args.channel_id,
+                account_id=args.account_id,
+                dry_run=dry_run,
+                confirm=bool(args.confirm),
+            )
+        )
+
+    if args.cmd == "multilingual":
+        raw_pack = json.loads(Path(args.pack_json).expanduser().read_text(encoding="utf-8"))
+        vid = args.video_id or str(raw_pack.get("video_id") or "")
+        if args.action == "prepare":
+            return _out(
+                prepare_multilingual_video_package(
+                    video_id=vid,
+                    localizations=raw_pack.get("localizations"),
+                    captions=raw_pack.get("captions"),
+                    default_language=str(raw_pack.get("default_language") or "en"),
+                    output_dir=args.output_dir or None,
+                )
+            )
+        api_client = YouTubeApiClient(vault=vault)
+        return _out(
+            api_client.apply_youtube_translations(
+                account_id=args.account_id,
+                video_id=vid,
+                localizations=raw_pack.get("localizations"),
+                captions=raw_pack.get("captions"),
+                default_language=str(raw_pack.get("default_language") or "en"),
+                channel_id=args.channel_id,
+                dry_run=not bool(args.confirm),
+                confirm=bool(args.confirm),
+            )
+        )
 
     return 0
 

@@ -816,6 +816,16 @@ def create_dashboard_server(
         def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
             return
 
+        def end_headers(self) -> None:
+            needle = b"x-content-type-options:"
+            already_has_nosniff = any(
+                isinstance(h, (bytes, bytearray)) and bytes(h).lower().startswith(needle)
+                for h in (getattr(self, "_headers_buffer", ()) or ())
+            )
+            if not already_has_nosniff:
+                self.send_header("X-Content-Type-Options", "nosniff")
+            super().end_headers()
+
         def _send_json(self, data: Any, status: int = 200) -> None:
             raw = json.dumps(data, indent=2, default=str).encode("utf-8")
             self.send_response(status)
@@ -990,11 +1000,13 @@ def create_dashboard_server(
                 return
             self._send_json({"error": f"Unknown POST endpoint: {path}"}, status=404)
 
-    def _get_lan_state() -> dict[str, Any]:
+    def _get_lan_state(_handler: Any = None) -> dict[str, Any]:
         cfg = load_hosting_config(cfg_dir)
         st = get_hosting_status(cfg_dir, port=port)
         return {
             "mode": st.get("mode", "local_only"),
+            "intranet_enabled": st.get("mode") == "intranet",
+            "mdns_hostname": st.get("mdns_hostname") or "",
             "port": port,
             "require_auth": bool(st.get("require_auth", True)),
             "bearer_token": str(cfg.get("bearer_token") or ""),
