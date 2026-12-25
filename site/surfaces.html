@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" dir="ltr">
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -8,30 +8,45 @@
 <link rel="stylesheet" href="style.css" />
 </head>
 <body>
-<header class="nav">
-  <a class="brand" href="index.html"><img src="assets/logo.png" alt="Logo" /> Roshi's YouTube MCP</a>
-  <nav>
-    <a href="index.html">Overview</a>
-    <a class="active" href="surfaces.html">Multi-Channel &amp; Uploads</a>
-    <a href="tools.html">MCP Tools &amp; CLI</a>
-    <a href="security.html">Privacy &amp; Safety</a>
-    <a href="https://github.com/RIAEvangelist/roshi-youtube-mcp">GitHub</a>
-  </nav>
+<a class="skip-link" href="#main-content" data-i18n="skip_to_content">Skip to main content</a>
+<header class="nav" role="banner">
+  <div class="nav-inner">
+    <a class="brand" href="index.html"><img src="assets/logo.png" alt="Roshi's YouTube MCP logo" /> <span>Roshi's YouTube MCP</span></a>
+    <div class="nav-actions">
+      <label for="site-lang-select" class="sr-only" data-i18n="lang_label">Language</label>
+      <select id="site-lang-select" class="lang-select" aria-label="Select language">
+        <option value="en">English</option><option value="es">Español</option><option value="fr">Français</option><option value="de">Deutsch</option><option value="ja">日本語</option><option value="ko">한국어</option><option value="zh">中文</option><option value="ar">العربية</option><option value="pt">Português</option><option value="hi">हिन्दी</option>
+      </select>
+      <button id="nav-toggle" class="nav-toggle" type="button" aria-expanded="false" aria-controls="nav-links" aria-label="Toggle navigation menu">☰</button>
+    </div>
+    <nav id="nav-links" aria-label="Primary navigation">
+      <a href="index.html" data-i18n="nav_overview">Overview</a>
+      <a class="active" aria-current="page" href="surfaces.html" data-i18n="nav_surfaces">Multi-Channel &amp; Uploads</a>
+      <a href="tools.html" data-i18n="nav_tools">MCP Tools &amp; CLI</a>
+      <a href="security.html" data-i18n="nav_security">Privacy &amp; Safety</a>
+      <a href="https://github.com/RIAEvangelist/roshi-youtube-mcp">GitHub</a>
+    </nav>
+  </div>
 </header>
-<main>
-  <h1>Multi-User, Multi-Channel &amp; Upload Pipeline</h1>
+<main id="main-content" tabindex="-1">
+  <div id="site-live-status" class="sr-only" role="status" aria-live="polite"></div>
+  <h1 data-i18n="surfaces_title">Multi-User, Multi-Channel &amp; Upload Pipeline</h1>
   <p>Every tool accepts explicit <code>account_id</code> and <code>channel_id</code> (or <code>@handle</code>) parameters so multiple Google users and Brand Accounts stay cleanly separated.</p>
-  <table>
-    <thead><tr><th>Capability</th><th>Official Data/Analytics API</th><th>TWiN's Bridge Studio</th></tr></thead>
-    <tbody>
-      <tr><td>Video &amp; Shorts Upload</td><td>8 MiB resumable upload + thumbnails + playlists</td><td>Live YouTube Studio uploader (0 API quota units)</td></tr>
-      <tr><td>Brand Account Channels</td><td>Per-channel DPAPI-encrypted OAuth2 tokens</td><td>Automatic <code>channel_switcher</code> discovery + direct Studio routing</td></tr>
-      <tr><td>Comments &amp; Moderation</td><td>Sync threads, reply, hold, publish, reject, ban, delete</td><td>Studio comment inbox sync</td></tr>
-      <tr><td>Analytics &amp; Quota</td><td>Analytics API v2 reports + Pacific-day quota ledger</td><td>Studio dashboard overview capture</td></tr>
-      <tr><td>Draft Protection</td><td colspan="2">Public <code>oEmbed 200 OK</code> post-publish verification guarantees videos are live</td></tr>
-    </tbody>
-  </table>
+  <div class="table-wrap" role="region" aria-label="Capability Matrix" tabindex="0">
+    <table>
+      <caption>YouTube Data API v3/v2 vs TWiN's Bridge Studio Automation</caption>
+      <thead><tr><th scope="col">Capability</th><th scope="col">Official Data/Analytics API</th><th scope="col">TWiN's Bridge Studio</th></tr></thead>
+      <tbody>
+        <tr><td>Video &amp; Shorts Upload</td><td>8 MiB resumable upload + thumbnails + playlists</td><td>Live YouTube Studio uploader (0 API quota units)</td></tr>
+        <tr><td>Brand Account Channels</td><td>Per-channel DPAPI-encrypted OAuth2 tokens</td><td>Automatic <code>channel_switcher</code> discovery + direct Studio routing</td></tr>
+        <tr><td>Comments &amp; Moderation</td><td>Sync threads, reply, hold, publish, reject, ban, delete</td><td>Studio comment inbox sync</td></tr>
+        <tr><td>Analytics &amp; Quota</td><td>Analytics API v2 reports + Pacific-day quota ledger</td><td>Studio dashboard overview capture</td></tr>
+        <tr><td>Draft Protection</td><td colspan="2">Public <code>oEmbed 200 OK</code> post-publish verification guarantees videos are live</td></tr>
+      </tbody>
+    </table>
+  </div>
 </main>
-<footer>MIT © <a href="https://github.com/RIAEvangelist">RIAEvangelist (Roshi)</a> · <a href="https://github.com/RIAEvangelist/roshi-youtube-mcp">GitHub Repository</a></footer>
+<footer role="contentinfo">MIT © <a href="https://github.com/RIAEvangelist">RIAEvangelist (Roshi)</a> · <a href="https://github.com/RIAEvangelist/roshi-youtube-mcp">GitHub Repository</a></footer>
+<script src="i18n.js" defer></script>
 </body>
 </html>

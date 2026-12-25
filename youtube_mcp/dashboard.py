@@ -49,7 +49,7 @@ from .vault import YouTubeVault
 ASSETS_DIR = Path(__file__).resolve().parent.parent / "assets"
 
 STUDIO_HTML = """<!DOCTYPE html>
-<html lang="en">
+<html lang="en" dir="ltr">
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -68,13 +68,32 @@ STUDIO_HTML = """<!DOCTYPE html>
     --green: #34d399;
     --amber: #f59e0b;
     --red: #f87171;
-    --text: #e2e8f0;
-    --muted: #94a3b8;
+    --text: #eef4fb;
+    --muted: #b6c5d8;
     --left-w: 265px;
     --right-w: 315px;
   }
   * { box-sizing: border-box; }
+  html { color-scheme: dark; }
   html, body { margin: 0; padding: 0; background: var(--bg); color: var(--text); font-family: 'Segoe UI', system-ui, -apple-system, sans-serif; height: 100%; overflow: hidden; }
+  .sr-only {
+    position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+    overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0;
+  }
+  .skip-link {
+    position: absolute; inset-inline-start: 12px; top: -120px; z-index: 200;
+    padding: 9px 14px; border-radius: 9px; background: #f4d489; color: #08101c;
+    font-weight: 800; text-decoration: none; box-shadow: 0 10px 28px rgba(0, 0, 0, 0.65);
+  }
+  .skip-link:focus, .skip-link:focus-visible { top: 10px; }
+  a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible, [tabindex]:focus-visible {
+    outline: 3px solid #f4d489; outline-offset: 2px;
+  }
+  .lang-select {
+    width: auto; min-width: 96px; padding: 5px 8px; font-size: 12px;
+    background: #070e19; color: var(--text); border: 1px solid var(--border); border-radius: 8px;
+  }
+  .draft-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 10px; }
   .topbar {
     height: 58px; display: flex; align-items: center; justify-content: space-between;
     padding: 0 18px; background: rgba(14, 25, 44, 0.96); border-bottom: 1px solid var(--border); gap: 12px;
@@ -164,49 +183,79 @@ STUDIO_HTML = """<!DOCTYPE html>
   @keyframes malletTap { 0%, 100% { transform: rotate(-18deg); } 45% { transform: rotate(8deg); } 60% { transform: rotate(-14deg); } }
   @keyframes mokuPulse { 0%, 100% { transform: scale(1); } 45% { transform: scale(0.95); filter: drop-shadow(0 0 8px rgba(212,168,83,0.65)); } }
 
-  .modal-backdrop { position: fixed; inset: 0; background: rgba(4,8,16,0.78); display: none; align-items: center; justify-content: center; z-index: 99; }
+  .modal-backdrop { position: fixed; inset: 0; background: rgba(4,8,16,0.78); display: none; align-items: center; justify-content: center; z-index: 99; padding: 16px; }
   .modal-backdrop.open { display: flex; }
   .modal { background: var(--panel); border: 1px solid var(--gold); border-radius: 14px; padding: 22px; max-width: 440px; width: 92%; }
+  @media (max-width: 960px) {
+    html, body { height: auto; min-height: 100%; overflow-y: auto; overflow-x: hidden; }
+    .topbar { height: auto; flex-wrap: wrap; padding: 10px 12px; gap: 8px; }
+    .channel-bar { max-width: 100%; min-width: 0; flex: 1 1 200px; }
+    .top-actions { flex-wrap: wrap; width: 100%; }
+    .shell, body.hide-left .shell, body.hide-right .shell, body.theater .shell {
+      display: flex; flex-direction: column; height: auto;
+    }
+    .rail { border: none; border-bottom: 1px solid var(--border); overflow: visible; }
+    .rail.right { border: none; border-top: 1px solid var(--border); }
+    .resizer { display: none; }
+    .main { padding: 14px 12px; overflow: visible; }
+  }
+  @media (max-width: 560px) {
+    .draft-grid { grid-template-columns: 1fr; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+      animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important;
+    }
+  }
 </style>
 </head>
 <body>
-<div class="topbar">
+<a class="skip-link" href="#main-studio" id="skipToMain" data-i18n="skip_main">Skip to live YouTube workspace</a>
+<div id="studioLiveStatus" class="sr-only" role="status" aria-live="polite"></div>
+<header class="topbar" role="banner">
   <div class="brand">
     <img src="/assets/logo.png" alt="Roshi YouTube Logo" />
     <div>
-      <div class="title">Roshi's YouTube Studio</div>
-      <div class="sub">Multi-User · Multi-Channel · Local-First MCP</div>
+      <h1 class="title" style="margin:0;" data-i18n="studio_title">Roshi's YouTube Studio</h1>
+      <div class="sub" data-i18n="studio_sub">Multi-User · Multi-Channel · Local-First MCP</div>
     </div>
   </div>
   <div class="channel-bar">
-    <select id="channelSelect" onchange="onChannelChange()">
+    <label for="channelSelect" class="sr-only">Active channel filter</label>
+    <select id="channelSelect" aria-label="Active channel filter" onchange="onChannelChange()">
       <option value="">All Channels &amp; Brand Accounts</option>
     </select>
   </div>
   <div class="top-actions">
-    <span class="pill green" id="hostingBadge" onclick="showTab('hosting')">LOCAL ONLY</span>
-    <button class="pill" onclick="toggleLeft()">Rails L</button>
-    <button class="pill" onclick="toggleTheater()" title="Theater Mode (T)">Theater</button>
-    <button class="pill" onclick="toggleFullscreen()" title="Fullscreen (F)">Fullscreen</button>
-    <button class="pill gold" id="installAppBtn" style="display:none" onclick="openInstallModal()">Install App</button>
+    <label for="studioLangSelect" class="sr-only">Language</label>
+    <select id="studioLangSelect" class="lang-select" aria-label="Select studio language">
+      <option value="en">English</option><option value="es">Español</option><option value="fr">Français</option><option value="de">Deutsch</option><option value="ja">日本語</option><option value="ko">한국어</option><option value="zh">中文</option><option value="ar">العربية</option><option value="pt">Português</option><option value="hi">हिन्दी</option>
+    </select>
+    <button type="button" class="pill green" id="hostingBadge" onclick="showTab('hosting')">LOCAL ONLY</button>
+    <button type="button" class="pill" id="toggleLeftBtn" aria-expanded="true" aria-controls="leftRail" onclick="toggleLeft()">Rails L</button>
+    <button type="button" class="pill" id="toggleTheaterBtn" aria-pressed="false" onclick="toggleTheater()" title="Theater Mode (T)">Theater</button>
+    <button type="button" class="pill" id="toggleFullscreenBtn" aria-pressed="false" onclick="toggleFullscreen()" title="Fullscreen (F)">Fullscreen</button>
+    <button type="button" class="pill gold" id="installAppBtn" style="display:none" onclick="openInstallModal()">Install App</button>
   </div>
-</div>
+</header>
 
 <div class="shell">
-  <aside class="rail left">
-    <button class="nav-btn active" data-tab="overview" onclick="showTab('overview')">Overview <span class="meta" id="navVideos">0</span></button>
-    <button class="nav-btn" data-tab="accounts" onclick="showTab('accounts')">Users &amp; Channels <span class="meta" id="navChannels">0</span></button>
-    <button class="nav-btn" data-tab="videos" onclick="showTab('videos')">Videos &amp; Uploader <span class="meta" id="navUploads">0</span></button>
-    <button class="nav-btn" data-tab="comments" onclick="showTab('comments')">Comments &amp; Mod <span class="meta" id="navComments">0</span></button>
-    <button class="nav-btn" data-tab="playlists" onclick="showTab('playlists')">Playlists <span class="meta" id="navPlaylists">0</span></button>
-    <button class="nav-btn" data-tab="analytics" onclick="showTab('analytics')">Analytics &amp; Quota</button>
-    <button class="nav-btn" data-tab="cadence" onclick="showTab('cadence')">Series Cadence <span class="meta" id="navCadences">0</span></button>
-    <button class="nav-btn" data-tab="search" onclick="showTab('search')">Vault FTS5 Search</button>
-    <button class="nav-btn" data-tab="hosting" onclick="showTab('hosting')">Connect &amp; Hosting</button>
+  <aside id="leftRail" class="rail left" aria-label="Studio workspace sections">
+    <div id="leftTabList" role="tablist" aria-orientation="vertical" aria-label="Studio workspace sections">
+      <button id="tab-btn-overview" type="button" role="tab" aria-selected="true" aria-controls="tab-overview" tabindex="0" class="nav-btn active" data-tab="overview" onclick="showTab('overview')"><span>Overview</span> <span class="meta" id="navVideos">0</span></button>
+      <button id="tab-btn-accounts" type="button" role="tab" aria-selected="false" aria-controls="tab-accounts" tabindex="-1" class="nav-btn" data-tab="accounts" onclick="showTab('accounts')"><span>Users &amp; Channels</span> <span class="meta" id="navChannels">0</span></button>
+      <button id="tab-btn-videos" type="button" role="tab" aria-selected="false" aria-controls="tab-videos" tabindex="-1" class="nav-btn" data-tab="videos" onclick="showTab('videos')"><span>Videos &amp; Uploader</span> <span class="meta" id="navUploads">0</span></button>
+      <button id="tab-btn-comments" type="button" role="tab" aria-selected="false" aria-controls="tab-comments" tabindex="-1" class="nav-btn" data-tab="comments" onclick="showTab('comments')"><span>Comments &amp; Mod</span> <span class="meta" id="navComments">0</span></button>
+      <button id="tab-btn-playlists" type="button" role="tab" aria-selected="false" aria-controls="tab-playlists" tabindex="-1" class="nav-btn" data-tab="playlists" onclick="showTab('playlists')"><span>Playlists</span> <span class="meta" id="navPlaylists">0</span></button>
+      <button id="tab-btn-analytics" type="button" role="tab" aria-selected="false" aria-controls="tab-analytics" tabindex="-1" class="nav-btn" data-tab="analytics" onclick="showTab('analytics')"><span>Analytics &amp; Quota</span></button>
+      <button id="tab-btn-cadence" type="button" role="tab" aria-selected="false" aria-controls="tab-cadence" tabindex="-1" class="nav-btn" data-tab="cadence" onclick="showTab('cadence')"><span>Series Cadence</span> <span class="meta" id="navCadences">0</span></button>
+      <button id="tab-btn-search" type="button" role="tab" aria-selected="false" aria-controls="tab-search" tabindex="-1" class="nav-btn" data-tab="search" onclick="showTab('search')"><span>Vault FTS5 Search</span></button>
+      <button id="tab-btn-hosting" type="button" role="tab" aria-selected="false" aria-controls="tab-hosting" tabindex="-1" class="nav-btn" data-tab="hosting" onclick="showTab('hosting')"><span>Connect &amp; Hosting</span></button>
+    </div>
   </aside>
-  <div class="resizer" id="resizerLeft"></div>
+  <div class="resizer" id="resizerLeft" role="separator" aria-orientation="vertical" aria-label="Resize left navigation panel" tabindex="0"></div>
 
-  <main class="main">
+  <main id="main-studio" class="main" tabindex="-1">
     <div class="mokugyo-loader" id="mokugyoLoader">
       <div class="mokugyo-stage">
         <img class="mokugyo-body" src="/assets/mokugyo.png" alt="Mokugyo" />
@@ -218,7 +267,7 @@ STUDIO_HTML = """<!DOCTYPE html>
       </div>
     </div>
 
-    <section id="tab-overview">
+    <section id="tab-overview" role="tabpanel" aria-labelledby="tab-btn-overview">
       <div class="hero-banner">
         <img src="/assets/roshi-youtube-mcp-header.png" alt="Roshi's YouTube MCP Sanctuary" onerror="this.parentElement.style.display='none'" />
       </div>
@@ -233,7 +282,7 @@ STUDIO_HTML = """<!DOCTYPE html>
       </div>
     </section>
 
-    <section id="tab-accounts" style="display:none">
+    <section id="tab-accounts" role="tabpanel" aria-labelledby="tab-btn-accounts" style="display:none" hidden>
       <div class="card">
         <h3>Connected Google Users (Multi-User)</h3>
         <div id="accountsList" class="meta">No users connected yet.</div>
@@ -244,30 +293,32 @@ STUDIO_HTML = """<!DOCTYPE html>
       </div>
     </section>
 
-    <section id="tab-videos" style="display:none">
+    <section id="tab-videos" role="tabpanel" aria-labelledby="tab-btn-videos" style="display:none" hidden>
       <div class="card">
         <h3>Stage Dry-Run Video Upload Draft</h3>
-        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:10px;">
-          <input id="draftTitle" placeholder="Video Title (<= 100 chars)" />
-          <input id="draftVideoPath" placeholder="Local Video Path (.mp4 / .mov)" />
-          <input id="draftThumbPath" placeholder="Thumbnail Path (<= 2 MB JPEG/PNG)" />
-          <select id="draftPrivacy">
+        <div class="draft-grid">
+          <div><label for="draftTitle" class="sr-only">Video Title</label><input id="draftTitle" placeholder="Video Title (<= 100 chars)" aria-label="Video Title" /></div>
+          <div><label for="draftVideoPath" class="sr-only">Local Video Path</label><input id="draftVideoPath" placeholder="Local Video Path (.mp4 / .mov)" aria-label="Local Video Path" /></div>
+          <div><label for="draftThumbPath" class="sr-only">Thumbnail Path</label><input id="draftThumbPath" placeholder="Thumbnail Path (<= 2 MB JPEG/PNG)" aria-label="Thumbnail Path" /></div>
+          <div><label for="draftPrivacy" class="sr-only">Privacy status</label><select id="draftPrivacy" aria-label="Privacy status">
             <option value="private">Private</option>
             <option value="unlisted">Unlisted</option>
             <option value="public">Public</option>
             <option value="scheduled">Scheduled</option>
-          </select>
+          </select></div>
         </div>
-        <textarea id="draftDesc" placeholder="Description &amp; 0:00 chapter timestamps..."></textarea>
+        <label for="draftDesc" class="sr-only">Description and chapters</label>
+        <textarea id="draftDesc" aria-label="Description and chapter timestamps" placeholder="Description &amp; 0:00 chapter timestamps..."></textarea>
         <div style="margin-top:10px;display:flex;gap:8px;">
-          <button class="btn" onclick="saveUploadDraft()">Save Upload Draft</button>
+          <button type="button" class="btn" onclick="saveUploadDraft()">Save Upload Draft</button>
         </div>
       </div>
       <div class="card">
         <h3>oEmbed Live Public Check</h3>
-        <div style="display:flex;gap:8px;">
-          <input id="oembedInput" placeholder="Video ID or https://youtu.be/..." />
-          <button class="btn cyan" onclick="checkOembed()">Verify 200 OK</button>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <label for="oembedInput" class="sr-only">Video ID or URL</label>
+          <input id="oembedInput" style="flex:1 1 200px;" aria-label="Video ID or URL" placeholder="Video ID or https://youtu.be/..." />
+          <button type="button" class="btn cyan" onclick="checkOembed()">Verify 200 OK</button>
         </div>
         <pre id="oembedResult" class="meta" style="white-space:pre-wrap;margin-top:8px;"></pre>
       </div>
@@ -277,7 +328,7 @@ STUDIO_HTML = """<!DOCTYPE html>
       </div>
     </section>
 
-    <section id="tab-comments" style="display:none">
+    <section id="tab-comments" role="tabpanel" aria-labelledby="tab-btn-comments" style="display:none" hidden>
       <div class="card">
         <h3>Comments &amp; Moderation Queue</h3>
         <div style="margin-bottom:10px;">
@@ -287,21 +338,21 @@ STUDIO_HTML = """<!DOCTYPE html>
       </div>
     </section>
 
-    <section id="tab-playlists" style="display:none">
+    <section id="tab-playlists" role="tabpanel" aria-labelledby="tab-btn-playlists" style="display:none" hidden>
       <div class="card">
         <h3>Playlists &amp; Series</h3>
         <div id="playlistsList"></div>
       </div>
     </section>
 
-    <section id="tab-analytics" style="display:none">
+    <section id="tab-analytics" role="tabpanel" aria-labelledby="tab-btn-analytics" style="display:none" hidden>
       <div class="card">
         <h3>Channel &amp; Video Analytics Snapshots</h3>
         <div id="analyticsList"></div>
       </div>
     </section>
 
-    <section id="tab-cadence" style="display:none">
+    <section id="tab-cadence" role="tabpanel" aria-labelledby="tab-btn-cadence" style="display:none" hidden>
       <div class="card">
         <h3>Recurring Video Cadence Series</h3>
         <div id="cadencesList"></div>
@@ -312,18 +363,19 @@ STUDIO_HTML = """<!DOCTYPE html>
       </div>
     </section>
 
-    <section id="tab-search" style="display:none">
+    <section id="tab-search" role="tabpanel" aria-labelledby="tab-btn-search" style="display:none" hidden>
       <div class="card">
         <h3>SQLite FTS5 Search (Videos, Comments, Playlists, Captions, Channels)</h3>
-        <div style="display:flex;gap:8px;margin-bottom:12px;">
-          <input id="searchQuery" placeholder="Search across all channels &amp; comments..." onkeydown="if(event.key==='Enter')runSearch()" />
-          <button class="btn cyan" onclick="runSearch()">Search</button>
+        <div style="display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap;">
+          <label for="searchQuery" class="sr-only">Search YouTube vault</label>
+          <input id="searchQuery" style="flex:1 1 200px;" aria-label="Search YouTube vault" placeholder="Search across all channels &amp; comments..." onkeydown="if(event.key==='Enter')runSearch()" />
+          <button type="button" class="btn cyan" onclick="runSearch()">Search</button>
         </div>
         <div id="searchResults"></div>
       </div>
     </section>
 
-    <section id="tab-hosting" style="display:none">
+    <section id="tab-hosting" role="tabpanel" aria-labelledby="tab-btn-hosting" style="display:none" hidden>
       <div class="card">
         <h3>Local-Only &amp; Opt-In Intranet (LAN) Hosting</h3>
         <div id="hostingPanel" class="meta">Loading hosting status...</div>
@@ -347,8 +399,8 @@ STUDIO_HTML = """<!DOCTYPE html>
     </section>
   </main>
 
-  <div class="resizer" id="resizerRight"></div>
-  <aside class="rail right">
+  <div class="resizer" id="resizerRight" role="separator" aria-orientation="vertical" aria-label="Resize right quota and policy panel" tabindex="0"></div>
+  <aside class="rail right" aria-label="Quota, safety, and ecosystem">
     <div class="card">
       <h3>API Quota (Pacific Day)</h3>
       <div id="quotaSummary" class="meta">0 / 9,000 units</div>
@@ -366,13 +418,13 @@ STUDIO_HTML = """<!DOCTYPE html>
   </aside>
 </div>
 
-<div class="modal-backdrop" id="installModal">
+<div class="modal-backdrop" id="installModal" role="dialog" aria-modal="true" aria-labelledby="installModalTitle" hidden onclick="if(event.target===this)dismissInstall()">
   <div class="modal">
-    <h3 style="margin-top:0;color:var(--gold);">Install Roshi's YouTube Studio</h3>
+    <h3 id="installModalTitle" style="margin-top:0;color:var(--gold);">Install Roshi's YouTube Studio</h3>
     <p class="meta">Install as a native desktop app on <strong>https://roshi.youtube.local/</strong> for one-click access to all your Google accounts &amp; YouTube channels.</p>
     <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:16px;">
-      <button class="pill" onclick="dismissInstall()">Not now</button>
-      <button class="btn" onclick="confirmInstall()">Install App</button>
+      <button type="button" class="pill" onclick="dismissInstall()">Not now</button>
+      <button type="button" class="btn" onclick="confirmInstall()">Install App</button>
     </div>
   </div>
 </div>
@@ -392,11 +444,17 @@ async function api(path, opts={}) {
   return await res.json();
 }
 
-function showTab(name) {
-  document.querySelectorAll('main section').forEach(s => s.style.display = 'none');
+function showTab(name, focusTab) {
+  document.querySelectorAll('main [role="tabpanel"]').forEach(s => { s.style.display = 'none'; s.hidden = true; });
   const sec = document.getElementById('tab-' + name);
-  if (sec) sec.style.display = 'block';
-  document.querySelectorAll('.nav-btn').forEach(b => b.classList.toggle('active', b.dataset.tab === name));
+  if (sec) { sec.style.display = 'block'; sec.hidden = false; }
+  document.querySelectorAll('#leftTabList .nav-btn').forEach(b => {
+    const active = b.dataset.tab === name;
+    b.classList.toggle('active', active);
+    b.setAttribute('aria-selected', active ? 'true' : 'false');
+    b.setAttribute('tabindex', active ? '0' : '-1');
+    if (active && focusTab) b.focus();
+  });
   if (name === 'comments') loadComments();
   if (name === 'videos') loadVideos();
   if (name === 'playlists') loadPlaylists();
@@ -404,13 +462,53 @@ function showTab(name) {
   if (name === 'cadence') loadCadences();
 }
 
-function toggleLeft() { document.body.classList.toggle('hide-left'); }
-function toggleTheater() { document.body.classList.toggle('theater'); }
+(function wireLeftTabListKeyboard() {
+  const bar = document.getElementById('leftTabList');
+  if (!bar) return;
+  bar.addEventListener('keydown', e => {
+    const tabs = Array.from(bar.querySelectorAll('[role="tab"]'));
+    const idx = tabs.indexOf(document.activeElement);
+    if (idx === -1) return;
+    let nextIdx = -1;
+    if (e.key === 'ArrowDown' || e.key === 'ArrowRight') nextIdx = (idx + 1) % tabs.length;
+    else if (e.key === 'ArrowUp' || e.key === 'ArrowLeft') nextIdx = (idx - 1 + tabs.length) % tabs.length;
+    else if (e.key === 'Home') nextIdx = 0;
+    else if (e.key === 'End') nextIdx = tabs.length - 1;
+    if (nextIdx >= 0) {
+      e.preventDefault();
+      showTab(tabs[nextIdx].dataset.tab, true);
+    }
+  });
+})();
+
+function toggleLeft() {
+  const collapsed = document.body.classList.toggle('hide-left');
+  const b = document.getElementById('toggleLeftBtn');
+  if (b) b.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+}
+function toggleTheater() {
+  const on = document.body.classList.toggle('theater');
+  const b = document.getElementById('toggleTheaterBtn');
+  if (b) b.setAttribute('aria-pressed', on ? 'true' : 'false');
+}
 function toggleFullscreen() {
   if (!document.fullscreenElement) document.documentElement.requestFullscreen().catch(()=>{});
   else document.exitFullscreen().catch(()=>{});
 }
+let modalLastFocus = null;
 document.addEventListener('keydown', e => {
+  const modal = document.getElementById('installModal');
+  if (modal && modal.classList.contains('open')) {
+    if (e.key === 'Escape') { e.preventDefault(); dismissInstall(); return; }
+    if (e.key === 'Tab') {
+      const f = Array.from(modal.querySelectorAll('button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])'));
+      if (f.length) {
+        if (e.shiftKey && document.activeElement === f[0]) { e.preventDefault(); f[f.length - 1].focus(); }
+        else if (!e.shiftKey && document.activeElement === f[f.length - 1]) { e.preventDefault(); f[0].focus(); }
+      }
+      return;
+    }
+  }
   if (['INPUT','TEXTAREA','SELECT'].includes((e.target||{}).tagName)) return;
   if (e.key === 't' || e.key === 'T') toggleTheater();
   if (e.key === 'f' || e.key === 'F') toggleFullscreen();
@@ -611,16 +709,86 @@ window.addEventListener('beforeinstallprompt', (e) => {
   deferredPrompt = e;
   document.getElementById('installAppBtn').style.display = 'inline-flex';
 });
-function openInstallModal() { if (isCanonicalOrigin()) document.getElementById('installModal').classList.add('open'); }
+function openInstallModal() {
+  if (!isCanonicalOrigin()) return;
+  const m = document.getElementById('installModal');
+  if (!m) return;
+  modalLastFocus = document.activeElement;
+  m.hidden = false;
+  m.classList.add('open');
+  const f = m.querySelector('button:not([disabled])');
+  if (f) f.focus();
+}
 async function dismissInstall() {
-  document.getElementById('installModal').classList.remove('open');
+  const m = document.getElementById('installModal');
+  if (m) { m.classList.remove('open'); m.hidden = true; }
+  if (modalLastFocus && typeof modalLastFocus.focus === 'function') { try { modalLastFocus.focus(); } catch (_) {} }
+  modalLastFocus = null;
   await api('/api/v1/app/dismiss-install', {method:'POST'});
 }
 async function confirmInstall() {
   if (deferredPrompt) { deferredPrompt.prompt(); await deferredPrompt.userChoice; deferredPrompt = null; }
   await api('/api/v1/app/install', {method:'POST'});
-  document.getElementById('installModal').classList.remove('open');
+  const m = document.getElementById('installModal');
+  if (m) { m.classList.remove('open'); m.hidden = true; }
   document.getElementById('installAppBtn').style.display = 'none';
+}
+
+const STUDIO_LOCALES = ['en','es','fr','de','ja','ko','zh','ar','pt','hi'];
+const STUDIO_I18N = {
+  en: { skip_main: 'Skip to live YouTube workspace', studio_title: "Roshi's YouTube Studio", studio_sub: 'Multi-User · Multi-Channel · Local-First MCP' },
+  es: { skip_main: 'Saltar al espacio de trabajo de YouTube', studio_title: 'Estudio YouTube de Roshi', studio_sub: 'Multiusuario · Multicanal · MCP local' },
+  fr: { skip_main: 'Aller à l’espace de travail YouTube', studio_title: 'Studio YouTube de Roshi', studio_sub: 'Multi-utilisateurs · Multi-chaînes · MCP local' },
+  de: { skip_main: 'Zum YouTube-Arbeitsbereich springen', studio_title: 'Roshis YouTube Studio', studio_sub: 'Multi-User · Multi-Kanal · Lokales MCP' },
+  ja: { skip_main: 'YouTube ワークスペースへ移動', studio_title: 'Roshi YouTube スタジオ', studio_sub: 'マルチユーザー · マルチチャンネル · ローカル MCP' },
+  ko: { skip_main: 'YouTube 작업 공간으로 건너뛰기', studio_title: 'Roshi YouTube 스튜디오', studio_sub: '다중 사용자 · 다중 채널 · 로컬 MCP' },
+  zh: { skip_main: '跳到 YouTube 工作区', studio_title: 'Roshi YouTube 工作室', studio_sub: '多用户 · 多频道 · 本地优先 MCP' },
+  ar: { skip_main: 'تخطي إلى مساحة عمل يوتيوب', studio_title: 'استوديو يوتيوب من Roshi', studio_sub: 'تعدد المستخدمين · تعدد القنوات · محلي أولاً' },
+  pt: { skip_main: 'Ir para o espaço de trabalho do YouTube', studio_title: 'Estúdio YouTube da Roshi', studio_sub: 'Multiusuário · Multicanal · MCP local' },
+  hi: { skip_main: 'YouTube कार्यक्षेत्र पर जाएं', studio_title: 'Roshi YouTube स्टूडियो', studio_sub: 'मल्टी-यूज़र · मल्टी-चैनल · स्थानीय MCP' }
+};
+function normStudioLoc(t) {
+  if (!t) return '';
+  const raw = String(t).trim().replace(/_/g, '-');
+  try {
+    if (typeof Intl !== 'undefined' && typeof Intl.Locale === 'function') {
+      const b = (new Intl.Locale(raw)).language.toLowerCase();
+      if (STUDIO_LOCALES.includes(b)) return b;
+    }
+  } catch (_) {}
+  const sub = raw.split('-')[0].toLowerCase();
+  return STUDIO_LOCALES.includes(sub) ? sub : '';
+}
+function initStudioLoc() {
+  try { const q = normStudioLoc(new URLSearchParams(window.location.search || '').get('lang')); if (q) return q; } catch (_) {}
+  try { const sv = normStudioLoc(localStorage.getItem('roshi_locale')); if (sv) return sv; } catch (_) {}
+  const arr = [...(Array.isArray(navigator.languages) ? navigator.languages : []), navigator.language].filter(Boolean);
+  for (const tag of arr) { const hit = normStudioLoc(tag); if (hit) return hit; }
+  return 'en';
+}
+function applyStudioLoc(code, announce) {
+  const l = normStudioLoc(code) || 'en';
+  const d = STUDIO_I18N[l] || STUDIO_I18N.en;
+  document.documentElement.lang = l;
+  document.documentElement.dir = l === 'ar' ? 'rtl' : 'ltr';
+  document.querySelectorAll('[data-i18n]').forEach(el => {
+    const k = el.getAttribute('data-i18n');
+    if (k && d[k]) el.textContent = d[k];
+  });
+  const sel = document.getElementById('studioLangSelect');
+  if (sel) sel.value = l;
+  if (announce) {
+    const st = document.getElementById('studioLiveStatus');
+    if (st) st.textContent = 'Language switched to ' + l;
+  }
+}
+applyStudioLoc(initStudioLoc(), false);
+const langSel = document.getElementById('studioLangSelect');
+if (langSel) {
+  langSel.addEventListener('change', () => {
+    applyStudioLoc(langSel.value, true);
+    try { localStorage.setItem('roshi_locale', langSel.value); } catch (_) {}
+  });
 }
 
 if ('serviceWorker' in navigator && isCanonicalOrigin()) {
